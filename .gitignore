@@ -1,0 +1,22 @@
+# Market data: regenerated with scripts/update_data.py, not versioned
+m15_data/
+
+# Book PDF: copyrighted, stays local
+*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
