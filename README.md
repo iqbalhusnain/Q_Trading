@@ -27,9 +27,23 @@ Learning quantitative trading by working through *Quantitative Trading* by Ernes
 pip install -r requirements.txt
 ```
 
+## Updating data
+
+```powershell
+python scripts/update_data.py                    # append missing candles to every CSV
+python scripts/update_data.py --symbols EURUSD   # one symbol (downloads full history if the file is missing)
+python scripts/update_data.py --full             # re-download the whole available history
+python scripts/update_data.py --repair           # re-fetch suspicious intraday holes
+```
+
+The MetaTrader 5 terminal must be running and logged in. The CSVs stay in `m15_data/` and out of git.
+
 ## Project layout
 
 ```
-m15_data/          # local-only CSV data (gitignored)
-scripts/           # data pipeline utilities
+m15_data/            # local-only CSV data (gitignored)
+scripts/
+  update_data.py     # MT5 -> CSV updater
+  data_checks.py     # data quality report
+  explore_mt5.py     # scratchpad for the MT5 API
 ```
