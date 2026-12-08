@@ -1,8 +1,11 @@
 """Run a strategy backtest on one symbol and save an equity plot.
 
+Prices are converted to USD before the simulation so P&L is comparable across
+instruments (JPY, CHF, CAD, ... quoted pairs included).
+
 Examples:
     python scripts/run_backtest.py
-    python scripts/run_backtest.py --symbol XAUUSD --strategy momentum
+    python scripts/run_backtest.py --symbol XAUUSD --strategy momentum --timeframe H4
     python scripts/run_backtest.py --strategy meanrev --window 96 --entry 2 --exit 0.5
     python scripts/run_backtest.py --spread-mult 2
 """
@@ -13,7 +16,15 @@ import pandas as pd
 
 from backtest import (BARS_PER_YEAR, RESAMPLE_RULES, format_stats, plot_equity,
                       resample_candles, run_backtest)
-from strategies import mean_reversion_zscore, momentum_ma
+from strategies import mean_reversion_zscore, meanrev_regime, momentum_ma, momentum_regime
+
+STRATEGIES = {
+    "meanrev": lambda df, a: mean_reversion_zscore(df, window=a.window, entry=a.entry, exit=a.exit),
+    "momentum": lambda df, a: momentum_ma(df, fast=a.fast, slow=a.slow),
+    "meanrev_regime": lambda df, a: meanrev_regime(df, window=a.window, entry=a.entry,
+                                                   exit=a.exit, k=a.k),
+    "momentum_regime": lambda df, a: momentum_regime(df, fast=a.fast, slow=a.slow, k=a.k),
+}
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "m15_data"
@@ -30,44 +41,93 @@ POINTS = {
     "USDCHF": 1e-05, "USDJPY": 0.001, "XAGUSD": 0.001, "XAUUSD": 0.001,
 }
 
+# One lot in instrument units: 100k base currency for FX, 100 oz gold, 5000 oz silver.
+LOT_UNITS = {"XAUUSD": 100.0, "XAGUSD": 5000.0}
+DEFAULT_LOT = 100000.0
+
+
+def lot_units(symbol):
+    return LOT_UNITS.get(symbol, DEFAULT_LOT)
+
+
+def load_candles(symbol, timeframe="M15"):
+    """Native <SYMBOL>_<TF>.csv when it exists, otherwise resample the M15 file."""
+    native = DATA_DIR / f"{symbol}_{timeframe}.csv"
+    if timeframe != "M15" and native.exists():
+        return pd.read_csv(native, parse_dates=["datetime"])
+    df = pd.read_csv(DATA_DIR / f"{symbol}_M15.csv", parse_dates=["datetime"])
+    if timeframe != "M15":
+        df = resample_candles(df, RESAMPLE_RULES[timeframe])
+    return df
+
+
+def quote_to_usd(symbol, timeframe, index):
+    """USD value of one unit of the symbol's quote currency, aligned to index.
+
+    EURUSD -> None (already USD); USDJPY -> 1/USDJPY; AUDJPY -> 1/USDJPY;
+    NZDCAD -> 1/USDCAD; AUDNZD -> NZDUSD; ...
+    """
+    quote = symbol[3:6]
+    if quote == "USD":
+        return None
+    pair = next((p for p in (f"USD{quote}", f"{quote}USD")
+                 if (DATA_DIR / f"{p}_{timeframe}.csv").exists()), None)
+    if pair is None:
+        raise RuntimeError(f"cannot convert {quote} to USD: no USD{quote} or {quote}USD data")
+    close = load_candles(pair, timeframe).set_index("datetime")["close"]
+    rate = close.reindex(index, method="ffill").bfill()
+    return 1 / rate if pair.startswith("USD") else rate
+
+
+def prepare_candles(symbol, timeframe="M15"):
+    """Candles with OHLC converted to USD, plus the quote->USD rate (for costs).
+
+    Zero spreads (missing in old broker history) are floored at the symbol's
+    median spread so costs are never silently zero.
+    """
+    df = load_candles(symbol, timeframe)
+    fx = quote_to_usd(symbol, timeframe, df["datetime"])
+    if fx is not None:
+        for col in ("open", "high", "low", "close"):
+            df[col] = df[col] * fx.to_numpy()
+    zero = df["spread"] <= 0
+    if zero.any():
+        df.loc[zero, "spread"] = df["spread"].median()
+    return df, fx
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--symbol", default="EURUSD", choices=sorted(POINTS))
-    parser.add_argument("--timeframe", default="M15", choices=["M15", "H1", "H4"])
-    parser.add_argument("--strategy", default="meanrev", choices=["meanrev", "momentum"])
+    parser.add_argument("--timeframe", default="M15", choices=sorted(BARS_PER_YEAR))
+    parser.add_argument("--strategy", default="meanrev", choices=sorted(STRATEGIES))
     parser.add_argument("--window", type=int, default=96, help="rolling window in bars (meanrev)")
     parser.add_argument("--entry", type=float, default=2.0, help="z-score entry threshold (meanrev)")
     parser.add_argument("--exit", type=float, default=0.5, help="z-score exit threshold (meanrev)")
     parser.add_argument("--fast", type=int, default=16, help="fast MA in bars (momentum)")
     parser.add_argument("--slow", type=int, default=64, help="slow MA in bars (momentum)")
-    parser.add_argument("--units", type=float, default=100000.0,
-                        help="position size when the signal is 1 (100000 = 1 lot)")
+    parser.add_argument("--k", type=int, default=12, help="swing half-window in bars (regime)")
+    parser.add_argument("--units", type=float, help="position size when the signal is 1 (default: one lot)")
     parser.add_argument("--equity", type=float, default=10000.0, help="starting equity")
     parser.add_argument("--spread-mult", type=float, default=1.0,
                         help="stress-test factor applied to the spread")
     args = parser.parse_args()
 
-    df = pd.read_csv(DATA_DIR / f"{args.symbol}_M15.csv", parse_dates=["datetime"])
-    if args.timeframe != "M15":
-        df = resample_candles(df, RESAMPLE_RULES[args.timeframe])
+    df, fx = prepare_candles(args.symbol, args.timeframe)
+    units = args.units if args.units is not None else lot_units(args.symbol)
+    target = STRATEGIES[args.strategy](df, args)
 
-    if args.strategy == "meanrev":
-        target = mean_reversion_zscore(df, window=args.window, entry=args.entry, exit=args.exit)
-    else:
-        target = momentum_ma(df, fast=args.fast, slow=args.slow)
-
-    eq, stats = run_backtest(df, target, units=args.units, point=POINTS[args.symbol],
+    eq, stats = run_backtest(df, target, units=units, point=POINTS[args.symbol], fx=fx,
                              initial_equity=args.equity, spread_mult=args.spread_mult,
                              bars_per_year=BARS_PER_YEAR[args.timeframe])
 
     print(f"{args.symbol} / {args.strategy} / {args.timeframe}  {df['datetime'].min()} -> "
-          f"{df['datetime'].max()}  ({len(df):,} bars)")
+          f"{df['datetime'].max()}  ({len(df):,} bars, {units:,.0f} units)")
     print(format_stats(stats))
 
     REPORT_DIR.mkdir(exist_ok=True)
     out = REPORT_DIR / f"{args.symbol}_{args.strategy}_{args.timeframe}.png"
-    plot_equity(eq, f"{args.symbol} {args.strategy}", out)
+    plot_equity(eq, f"{args.symbol} {args.strategy} {args.timeframe}", out)
     print(f"\nsaved {out}")
 
 

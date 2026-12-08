@@ -1,13 +1,16 @@
-"""Update the M15 candle CSVs in m15_data/ from MetaTrader 5.
+"""Update candle CSVs in m15_data/ from MetaTrader 5.
 
-For each symbol:
+For each symbol and the chosen timeframe:
   * append the candles missing after the last stored candle
   * download the full available history when the file is missing (or --full)
   * optionally re-fetch suspicious intraday holes inside the stored range (--repair)
 
+Files are named <SYMBOL>_<TIMEFRAME>.csv, e.g. EURUSD_M15.csv or EURUSD_H4.csv.
+
 Examples:
     python scripts/update_data.py
-    python scripts/update_data.py --symbols EURUSD XAUUSD
+    python scripts/update_data.py --symbols EURUSD XAUUSD --timeframe H4
+    python scripts/update_data.py --timeframe D1
     python scripts/update_data.py --full
     python scripts/update_data.py --repair
 """
@@ -21,14 +24,22 @@ from pathlib import Path
 import MetaTrader5 as mt5
 import pandas as pd
 
-TIMEFRAME = mt5.TIMEFRAME_M15
-CANDLE = pd.Timedelta(minutes=15)
 COLUMNS = ["datetime", "open", "high", "low", "close", "volume", "spread", "real_volume"]
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
-FILE_SUFFIX = "_M15.csv"
-PAGE = 50000                             # max bars per MT5 request
-HOLE_THRESHOLD = pd.Timedelta(hours=20)   # gaps below this are suspicious, not weekends/holidays
-SERVER_OFFSET_WARN = 60                  # seconds
+PAGE = 50000                            # max bars per MT5 request
+SERVER_OFFSET_WARN = 60                 # seconds
+
+# Per-timeframe settings: MT5 constant, candle size, gap threshold for --repair.
+TIMEFRAMES = {
+    "M15": {"mt5": mt5.TIMEFRAME_M15, "candle": pd.Timedelta(minutes=15),
+            "hole": pd.Timedelta(hours=20)},
+    "H1": {"mt5": mt5.TIMEFRAME_H1, "candle": pd.Timedelta(hours=1),
+           "hole": pd.Timedelta(hours=20)},
+    "H4": {"mt5": mt5.TIMEFRAME_H4, "candle": pd.Timedelta(hours=4),
+           "hole": pd.Timedelta(hours=12)},
+    "D1": {"mt5": mt5.TIMEFRAME_D1, "candle": pd.Timedelta(days=1),
+           "hole": pd.Timedelta(days=2, hours=12)},
+}
 
 log = logging.getLogger("update_data")
 
@@ -46,7 +57,9 @@ def parse_args(argv=None):
     default_dir = Path(__file__).resolve().parents[1] / "m15_data"
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--symbols", nargs="+",
-                        help="symbols to update (default: every *_M15.csv file in --data-dir)")
+                        help="symbols to update (default: every file for --timeframe in --data-dir)")
+    parser.add_argument("--timeframe", default="M15", choices=list(TIMEFRAMES),
+                        help="candle timeframe to update (default: M15)")
     parser.add_argument("--full", action="store_true",
                         help="re-download the whole available history and overwrite the files")
     parser.add_argument("--repair", action="store_true",
@@ -74,41 +87,77 @@ def connect(symbols):
                         offset / 60)
 
 
-def to_frame(rates):
+def to_frame(rates, candle):
     df = pd.DataFrame(rates)
     df["datetime"] = pd.to_datetime(df["time"], unit="s")
     df = df.rename(columns={"tick_volume": "volume"})
     df = df[COLUMNS].astype({"volume": "int64", "spread": "int64", "real_volume": "int64"})
     # Drop the candle still being built: its OHLC will change and would break idempotency.
-    return df[df["datetime"] + CANDLE <= utc_now()]
+    return df[df["datetime"] + candle <= utc_now()]
 
 
-def fetch_candles(symbol, start, end):
+def fetch_candles(symbol, start, end, timeframe):
     """MT5 candles in [start, end] (server time) as a CSV-shaped DataFrame."""
-    rates = mt5.copy_rates_range(symbol, TIMEFRAME, pd.Timestamp(start), pd.Timestamp(end))
+    cfg = TIMEFRAMES[timeframe]
+    rates = mt5.copy_rates_range(symbol, cfg["mt5"], pd.Timestamp(start), pd.Timestamp(end))
     if rates is None:
         raise RuntimeError(f"copy_rates_range failed: {mt5.last_error()}")
     if len(rates) == 0:
         return pd.DataFrame(columns=COLUMNS)
-    return to_frame(rates)
+    return to_frame(rates, cfg["candle"])
 
 
-def fetch_all(symbol):
+def rates_from_pos(symbol, timeframe, pos, count, attempts=3):
+    """copy_rates_from_pos with retries: the first call can fail while the terminal builds history."""
+    for i in range(attempts):
+        rates = mt5.copy_rates_from_pos(symbol, TIMEFRAMES[timeframe]["mt5"], pos, count)
+        if rates is not None:
+            return rates
+        if i < attempts - 1:
+            time.sleep(2)
+    return None
+
+
+def fetch_all(symbol, timeframe):
     """Download the whole history the terminal keeps, paging backwards from the newest candle."""
+    cfg = TIMEFRAMES[timeframe]
     frames = []
     pos = 0
     for _ in range(10):  # safety cap: 10 pages x 50k bars
-        rates = mt5.copy_rates_from_pos(symbol, TIMEFRAME, pos, PAGE)
+        rates = rates_from_pos(symbol, timeframe, pos, PAGE)
         if rates is None:
             if pos == 0:
                 raise RuntimeError(f"copy_rates_from_pos failed: {mt5.last_error()}")
             break  # no older pages available
         if len(rates) == 0:
             break
-        frames.append(to_frame(rates))
+        frames.append(to_frame(rates, cfg["candle"]))
         if len(rates) < PAGE:
             break
         pos += len(rates)
+    return merge(*frames)
+
+
+def fetch_history(symbol, start, timeframe):
+    """Fetch [start, now], retrying while the terminal is still syncing older data."""
+    frames = []
+    cursor = start
+    stale = 0
+    for _ in range(12):
+        chunk = fetch_candles(symbol, cursor, utc_now(), timeframe)
+        if chunk.empty:
+            break
+        frames.append(chunk)
+        new_last = chunk["datetime"].max()
+        if new_last > cursor:
+            cursor = new_last
+            stale = 0
+            continue
+        # No progress: the terminal may still be downloading, wait and retry.
+        stale += 1
+        if stale > 3:
+            break
+        time.sleep(1.5)
     return merge(*frames)
 
 
@@ -144,29 +193,6 @@ def changed(old, new):
     return not old.equals(new[COLUMNS].reset_index(drop=True))
 
 
-def fetch_history(symbol, start):
-    """Fetch [start, now], retrying while the terminal is still syncing older data."""
-    frames = []
-    cursor = start
-    stale = 0
-    for _ in range(12):
-        chunk = fetch_candles(symbol, cursor, utc_now())
-        if chunk.empty:
-            break
-        frames.append(chunk)
-        new_last = chunk["datetime"].max()
-        if new_last > cursor:
-            cursor = new_last
-            stale = 0
-            continue
-        # No progress: the terminal may still be downloading, wait and retry.
-        stale += 1
-        if stale > 3:
-            break
-        time.sleep(1.5)
-    return merge(*frames)
-
-
 def warn_on_revision(existing, new, symbol):
     """The re-fetched last candle can differ if it was saved while still forming."""
     if existing is None or existing.empty or new.empty:
@@ -183,42 +209,45 @@ def warn_on_revision(existing, new, symbol):
             return
 
 
-def find_holes(df):
+def find_holes(df, candle, threshold):
     """Suspicious gaps: bigger than one candle, shorter than a weekend/holiday."""
     gaps = df["datetime"].diff()
-    mask = (gaps > CANDLE) & (gaps < HOLE_THRESHOLD)
+    mask = (gaps > candle) & (gaps < threshold)
     return list(zip(df["datetime"].shift(1)[mask], df["datetime"][mask]))
 
 
-def update_symbol(symbol, data_dir, full=False, repair=False):
-    path = data_dir / f"{symbol}{FILE_SUFFIX}"
+def update_symbol(symbol, data_dir, timeframe, full=False, repair=False):
+    cfg = TIMEFRAMES[timeframe]
+    path = data_dir / f"{symbol}_{timeframe}.csv"
     existing = None if full else read_csv(path)
 
     if existing is None:
-        log.info("%s: no local data, downloading full history", symbol)
-        merged = fetch_all(symbol)
+        log.info("%s %s: no local data, downloading full history", symbol, timeframe)
+        merged = fetch_all(symbol, timeframe)
         if merged.empty:
             raise RuntimeError("no history returned by the terminal")
         # The terminal may still be syncing: retry for whatever is newer than its cache.
-        merged = merge(merged, fetch_history(symbol, merged["datetime"].max()))
+        merged = merge(merged, fetch_history(symbol, merged["datetime"].max(), timeframe))
     else:
         last = existing["datetime"].max()
-        new = fetch_history(symbol, last)
+        new = fetch_history(symbol, last, timeframe)
         warn_on_revision(existing, new, symbol)
         merged = merge(existing, new)
         added = len(merged) - len(existing)
         if added:
-            log.info("%s: OK, %d new candles (up to %s)", symbol, added, merged["datetime"].max())
+            log.info("%s %s: OK, %d new candles (up to %s)", symbol, timeframe, added,
+                     merged["datetime"].max())
         else:
-            log.info("%s: up to date (%s)", symbol, merged["datetime"].max())
+            log.info("%s %s: up to date (%s)", symbol, timeframe, merged["datetime"].max())
 
     if repair:
-        holes = find_holes(merged)
+        holes = find_holes(merged, cfg["candle"], cfg["hole"])
         for start, end in holes:
-            merged = merge(merged, fetch_candles(symbol, start, end))
+            merged = merge(merged, fetch_candles(symbol, start, end, timeframe))
         if holes:
-            remaining = len(find_holes(merged))
-            log.info("%s: repaired %d of %d hole(s)", symbol, len(holes) - remaining, len(holes))
+            remaining = len(find_holes(merged, cfg["candle"], cfg["hole"]))
+            log.info("%s %s: repaired %d of %d hole(s)", symbol, timeframe,
+                     len(holes) - remaining, len(holes))
 
     if changed(existing, merged):
         write_csv(merged, path)
@@ -229,12 +258,13 @@ def main(argv=None):
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)-7s %(message)s")
 
+    suffix = f"_{args.timeframe}.csv"
     symbols = args.symbols
     if not symbols:
-        symbols = sorted(p.name[:-len(FILE_SUFFIX)] for p in args.data_dir.glob(f"*{FILE_SUFFIX}"))
+        symbols = sorted(p.name[:-len(suffix)] for p in args.data_dir.glob(f"*{suffix}"))
     if not symbols:
         log.error("no symbols to update: pass --symbols or put *%s files in %s",
-                  FILE_SUFFIX, args.data_dir)
+                  suffix, args.data_dir)
         return 1
 
     failures = 0
@@ -242,7 +272,8 @@ def main(argv=None):
         connect(symbols)
         for symbol in symbols:
             try:
-                update_symbol(symbol, args.data_dir, full=args.full, repair=args.repair)
+                update_symbol(symbol, args.data_dir, args.timeframe,
+                              full=args.full, repair=args.repair)
             except Exception as exc:  # keep going with the remaining symbols
                 failures += 1
                 log.error("%s: FAILED - %s", symbol, exc)

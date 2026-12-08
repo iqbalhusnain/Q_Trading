@@ -16,8 +16,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-BARS_PER_YEAR = {"M15": 96 * 252, "H1": 24 * 252, "H4": 6 * 252}  # 24h x 5d weeks, 252 days
-RESAMPLE_RULES = {"H1": "1h", "H4": "4h"}  # M15 -> higher timeframe aggregation
+BARS_PER_YEAR = {"M15": 96 * 252, "H1": 24 * 252, "H4": 6 * 252, "D1": 252}  # 252 trading days
+RESAMPLE_RULES = {"H1": "1h", "H4": "4h", "D1": "1d"}  # M15 -> higher timeframe fallback
 
 STAT_LABELS = {
     "final_equity": "Final equity",
@@ -35,7 +35,7 @@ STAT_LABELS = {
 
 
 def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
-                 spread_mult=1.0, bars_per_year=BARS_PER_YEAR["M15"]):
+                 spread_mult=1.0, fx=None, bars_per_year=BARS_PER_YEAR["M15"]):
     """Run a backtest.
 
     df: candle DataFrame with datetime/open/high/low/close/spread columns.
@@ -58,10 +58,11 @@ def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
 
     o = df["open"].to_numpy(dtype=float)
     c = df["close"].to_numpy(dtype=float)
-    s = df["spread"].to_numpy(dtype=float) * point * spread_mult
+    n = len(df)
+    fx_arr = fx.reindex(df.index).to_numpy(dtype=float) if fx is not None else np.ones(n)
+    s = df["spread"].to_numpy(dtype=float) * point * spread_mult * fx_arr
     desired_all = target.to_numpy(dtype=float) * units
 
-    n = len(df)
     equity = np.empty(n)
     cash = initial_equity
     pos = 0.0

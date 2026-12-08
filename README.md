@@ -43,9 +43,15 @@ The MetaTrader 5 terminal must be running and logged in. The CSVs stay in `m15_d
 ## Project layout
 
 ```
-m15_data/            # local-only CSV data (gitignored)
+m15_data/            # local-only CSV data, M15/H1/H4/D1 (gitignored)
 scripts/
   update_data.py     # MT5 -> CSV updater
   data_checks.py     # data quality report
   explore_mt5.py     # scratchpad for the MT5 API
+  backtest.py        # bar-by-bar backtesting engine
+  strategies.py      # signal generators (mean reversion, momentum, regime filters)
+  run_backtest.py    # single backtest runner
+  sweep.py           # parameter grid search
+results/             # full sweep results (CSV + grid tables)
+reports/             # local-only plots (gitignored)
 ```
