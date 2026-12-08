@@ -21,6 +21,8 @@ Learning quantitative trading by working through *Quantitative Trading* by Ernes
 | 5 | Position sizing and risk management | Money and risk management |
 | 6 | Performance evaluation and walk-forward testing | Evaluating results |
 
+Backtest results and findings live in [RESULTS.md](RESULTS.md).
+
 ## Setup
 
 ```powershell

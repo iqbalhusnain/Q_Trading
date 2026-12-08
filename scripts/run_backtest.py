@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from backtest import format_stats, plot_equity, run_backtest
+from backtest import (BARS_PER_YEAR, RESAMPLE_RULES, format_stats, plot_equity,
+                      resample_candles, run_backtest)
 from strategies import mean_reversion_zscore, momentum_ma
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +34,7 @@ POINTS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--symbol", default="EURUSD", choices=sorted(POINTS))
+    parser.add_argument("--timeframe", default="M15", choices=["M15", "H1", "H4"])
     parser.add_argument("--strategy", default="meanrev", choices=["meanrev", "momentum"])
     parser.add_argument("--window", type=int, default=96, help="rolling window in bars (meanrev)")
     parser.add_argument("--entry", type=float, default=2.0, help="z-score entry threshold (meanrev)")
@@ -47,6 +49,8 @@ def main():
     args = parser.parse_args()
 
     df = pd.read_csv(DATA_DIR / f"{args.symbol}_M15.csv", parse_dates=["datetime"])
+    if args.timeframe != "M15":
+        df = resample_candles(df, RESAMPLE_RULES[args.timeframe])
 
     if args.strategy == "meanrev":
         target = mean_reversion_zscore(df, window=args.window, entry=args.entry, exit=args.exit)
@@ -54,14 +58,15 @@ def main():
         target = momentum_ma(df, fast=args.fast, slow=args.slow)
 
     eq, stats = run_backtest(df, target, units=args.units, point=POINTS[args.symbol],
-                             initial_equity=args.equity, spread_mult=args.spread_mult)
+                             initial_equity=args.equity, spread_mult=args.spread_mult,
+                             bars_per_year=BARS_PER_YEAR[args.timeframe])
 
-    print(f"{args.symbol} / {args.strategy}  {df['datetime'].min()} -> {df['datetime'].max()}"
-          f"  ({len(df):,} bars)")
+    print(f"{args.symbol} / {args.strategy} / {args.timeframe}  {df['datetime'].min()} -> "
+          f"{df['datetime'].max()}  ({len(df):,} bars)")
     print(format_stats(stats))
 
     REPORT_DIR.mkdir(exist_ok=True)
-    out = REPORT_DIR / f"{args.symbol}_{args.strategy}.png"
+    out = REPORT_DIR / f"{args.symbol}_{args.strategy}_{args.timeframe}.png"
     plot_equity(eq, f"{args.symbol} {args.strategy}", out)
     print(f"\nsaved {out}")
 

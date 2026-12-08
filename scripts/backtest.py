@@ -16,7 +16,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-BARS_PER_YEAR_FX = 96 * 252  # M15 bars: 24h x 5d weeks, 252 trading days
+BARS_PER_YEAR = {"M15": 96 * 252, "H1": 24 * 252, "H4": 6 * 252}  # 24h x 5d weeks, 252 days
+RESAMPLE_RULES = {"H1": "1h", "H4": "4h"}  # M15 -> higher timeframe aggregation
 
 STAT_LABELS = {
     "final_equity": "Final equity",
@@ -34,7 +35,7 @@ STAT_LABELS = {
 
 
 def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
-                 spread_mult=1.0):
+                 spread_mult=1.0, bars_per_year=BARS_PER_YEAR["M15"]):
     """Run a backtest.
 
     df: candle DataFrame with datetime/open/high/low/close/spread columns.
@@ -92,18 +93,31 @@ def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
 
     eq = pd.Series(equity, index=df.index, name="equity")
     stats = performance_stats(eq, df["close"], initial_equity, trades, costs, bars_in_market,
-                              units, blown)
+                              units, blown, bars_per_year)
     return eq, stats
 
 
+def resample_candles(df, rule):
+    """Aggregate M15 candles into a larger timeframe (rule like "1h" or "4h").
+
+    Spread becomes the mean spread over the aggregated bars (a cost estimate).
+    Empty bins (weekends, holidays) are dropped.
+    """
+    agg = df.set_index("datetime").resample(rule, label="left", closed="left").agg({
+        "open": "first", "high": "max", "low": "min", "close": "last",
+        "volume": "sum", "spread": "mean", "real_volume": "sum",
+    })
+    return agg.dropna(subset=["open"]).reset_index()
+
+
 def performance_stats(equity, close, initial_equity, trades, costs, bars_in_market, units,
-                      blown=False, trading_days=252):
+                      blown=False, bars_per_year=BARS_PER_YEAR["M15"], trading_days=252):
     daily = equity.resample("1D").last().dropna()
     dret = daily.pct_change().dropna()
     sharpe = (float(dret.mean() / dret.std() * np.sqrt(trading_days))
               if len(dret) > 2 and dret.std() > 0 else float("nan"))
     max_dd = float((equity / equity.cummax() - 1).min())
-    years = len(equity) / BARS_PER_YEAR_FX
+    years = len(equity) / bars_per_year
     final = float(equity.iloc[-1])
     cagr = (final / initial_equity) ** (1 / years) - 1 if years > 0 and final > 0 else float("nan")
     return {
