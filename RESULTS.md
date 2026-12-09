@@ -113,6 +113,7 @@ of the selected combo; folds + and symbols + count positive test returns.
 | Run | Folds | Train SR | Test SR | Folds + | Median OOS SR | Symbols + |
 |---|---|---|---|---|---|---|
 | meanrev D1 | 132 | +0.69 | +0.16 | 39% | +0.10 | 17/28 |
+| meanrev D1 (rerun on deep data) | 130 | +0.20 | +0.05 | 48% | +0.00 | 12/28 |
 | meanrev H4 | 130 | +0.73 | +0.06 | 46% | -0.01 | 10/28 |
 | meanrev M15 | 130 | +0.62 | +0.07 | 45% | +0.00 | 13/28 |
 | meanrev H1 | 130 | +0.71 | -0.10 | 42% | -0.01 | 11/28 |
@@ -128,11 +129,13 @@ of the selected combo; folds + and symbols + count positive test returns.
 
 Conclusion: every family loses most of its edge out of sample - the classic
 selection-optimism signature (train Sharpe well above test Sharpe). Only mean
-reversion keeps a non-negative test Sharpe, best on D1 (+0.16, 17 of 28 symbols
-positive), and even that is far below its in-sample promise. Momentum and the
-regime variant fail walk-forward at every timeframe; the regime gate does not
-rescue mean reversion either (D1: +0.04 fold mean, median -0.02, 13 of 28
-symbols positive). Fold-level data: `results/wfo_*.csv`.
+reversion keeps a non-negative test Sharpe, best on D1, and even that is far
+below its in-sample promise. On the deepened history the D1 rerun is essentially
+flat (+0.05 fold mean, median +0.00, 12 of 28 symbols positive; XAUUSD/XAGUSD
+produced no folds) - the survivor's edge shrinks further with more data.
+Momentum and the regime variant fail walk-forward at every timeframe; the regime
+gate does not rescue mean reversion either (D1: +0.04 fold mean, median -0.02,
+13 of 28 symbols positive). Fold-level data: `results/wfo_*.csv`.
 
 ## 6. Complete grids
 
