@@ -3,8 +3,8 @@
 Backtest results on Exness MT5 data, all 28 instruments (26 FX pairs + XAUUSD + XAGUSD).
 Generated 2026-12-09.
 
-> Every number here is in-sample. Parameter grids were searched after seeing results,
-> so winners are optimistic estimates, not expected future returns.
+> Every number here is in-sample unless stated otherwise. Parameter grids were searched
+> after seeing results, so winners are optimistic estimates, not expected future returns.
 
 ## Data
 
@@ -95,10 +95,40 @@ kurtosis of returns, and sample length. Computed per symbol selection
 | momentum + regime H1 | 2 of 19 | 0.745 |
 
 Most grid winners are not statistically significant once deflated; mean reversion
-on D1 has the largest share of survivors. The cross-asset means above are more
-trustworthy than any single winner, and walk-forward validation is still required.
+on D1 has the largest share of survivors.
 
-## 5. Complete grids
+## 5. Walk-forward validation
+
+The decisive test (`scripts/walkforward.py`): anchored walk-forward with the first 50 %
+of each symbol's history as training and 5 equal test windows. On every fold the best grid
+combo is re-selected using only the past, then traded on the unseen window; all test
+windows are stitched into one out-of-sample series. Position size 0.1 lot (at 1 lot most
+symbols' entire grids die before the first fold). Train/test Sharpe are means over folds
+of the selected combo; folds + and symbols + count positive test returns.
+
+| Run | Folds | Train SR | Test SR | Folds + | Median OOS SR | Symbols + |
+|---|---|---|---|---|---|---|
+| meanrev D1 | 132 | +0.69 | +0.16 | 39% | +0.10 | 17/28 |
+| meanrev H4 | 130 | +0.73 | +0.06 | 46% | -0.01 | 10/28 |
+| meanrev M15 | 130 | +0.62 | +0.07 | 45% | +0.00 | 13/28 |
+| meanrev H1 | 130 | +0.71 | -0.10 | 42% | -0.01 | 11/28 |
+| momentum D1 | 130 | +0.33 | -0.20 | 35% | -0.24 | 10/28 |
+| momentum H4 | 130 | +0.27 | -0.09 | 37% | -0.08 | 8/28 |
+| momentum H1 | 130 | +0.04 | -0.20 | 33% | -0.46 | 7/28 |
+| momentum M15 | 130 | -0.13 | -0.78 | 25% | -0.82 | 2/28 |
+| regime D1 | 135 | +0.44 | -0.19 | 33% | -0.22 | 7/28 |
+| regime H4 | 130 | +0.35 | -0.16 | 38% | -0.15 | 6/28 |
+| regime H1 | 130 | +0.05 | -0.54 | 32% | -0.80 | 7/28 |
+| regime M15 | 135 | -0.22 | -0.88 | 28% | -0.95 | 1/28 |
+
+Conclusion: every family loses most of its edge out of sample - the classic
+selection-optimism signature (train Sharpe well above test Sharpe). Only mean
+reversion keeps a non-negative test Sharpe, best on D1 (+0.16, 17 of 28 symbols
+positive), and even that is far below its in-sample promise. Momentum and the
+regime variant fail walk-forward at every timeframe. Fold-level data:
+`results/wfo_*.csv`.
+
+## 6. Complete grids
 
 Full per-symbol grids (Sharpe for every parameter combination) are in `results/`:
 
@@ -106,15 +136,16 @@ Full per-symbol grids (Sharpe for every parameter combination) are in `results/`
 - momentum: `grid_momentum_M15.md`, `_H1.md`, `_H4.md`, `_D1.md`
 - momentum + regime: `grid_momentum_regime_H1.md`, `_H4.md`, `_D1.md`
 - matching `sweep_*.csv` files with every metric (return, drawdown, trades, costs, blown flag)
+- walk-forward fold data: `wfo_*.csv`
 
-## 6. Data quality notes
+## 7. Data quality notes
 
 - EURUSD M15 has 3 intraday holes (2025-01-03 1h; 2025-04-02 30m; 2025-04-17 30m). They are
   also missing at the broker, so they cannot be repaired.
 - Old broker history contains zero spreads (e.g. XAUUSD H1 before ~2015); the backtester
   floors those at the symbol's median spread instead of assuming free trades.
 
-## 7. Engineering checks
+## 8. Engineering checks
 
 - Buy-and-hold through the engine reproduces `close[-1] - open[0] - spread` exactly.
 - No look-ahead: signals execute on the next bar's open; swing points are confirmed `k` bars late.
@@ -126,8 +157,8 @@ Full per-symbol grids (Sharpe for every parameter combination) are in `results/`
 pip install -r requirements.txt
 python scripts\update_data.py                     # refresh data (MT5 terminal must run)
 python scripts\sweep.py --strategy meanrev --timeframe D1 --symbols <SYMS>
-python scripts\sweep.py --strategy momentum_regime --timeframe H1 --symbols <SYMS>
 python scripts\deflated_sharpe.py --strategy momentum --timeframe D1
+python scripts\walkforward.py --strategy meanrev --timeframe D1 --units 10000
 ```
 
 Notes: the MT5 Python package treats plain `datetime` arguments as local time but
