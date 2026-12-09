@@ -10,13 +10,17 @@ Generated 2026-12-09.
 
 | Timeframe | History | Bars per symbol |
 |---|---|---|
-| M15 | 2024-12 -> now | ~49,700 |
-| H1 | 2010-10 -> now | 17,000 .. 100,000 |
-| H4 | 1971 -> now | 4,700 .. 52,000 |
-| D1 | 1971 -> now | 915 .. 15,800 |
+| M15 | 2024-12 -> now | 47,248 .. 49,937 |
+| H1 | 2007-08 -> now | 58,615 .. 100,768 |
+| H4 | 1971 -> now | 16,563 .. 52,058 |
+| D1 | 1971 -> now | 3,972 .. 15,837 |
 
 All 28 symbols have all four timeframes. Downloaded with
 `python scripts/update_data.py --timeframe <TF>`; raw CSVs stay out of git.
+On 2026-12-09 D1/H4/H1 were deepened from the broker with
+`update_data.py --since 1990-01-01` (most series now start 1990-1993). Tables in
+sections 1-5 were computed on the shallower history that predated this pass and
+are kept for the record - re-run them before trusting the exact numbers.
 
 ## Backtest conventions
 
@@ -112,6 +116,7 @@ of the selected combo; folds + and symbols + count positive test returns.
 | meanrev H4 | 130 | +0.73 | +0.06 | 46% | -0.01 | 10/28 |
 | meanrev M15 | 130 | +0.62 | +0.07 | 45% | +0.00 | 13/28 |
 | meanrev H1 | 130 | +0.71 | -0.10 | 42% | -0.01 | 11/28 |
+| meanrev + regime D1 | 140 | +0.82 | +0.04 | 37% | -0.02 | 13/28 |
 | momentum D1 | 130 | +0.33 | -0.20 | 35% | -0.24 | 10/28 |
 | momentum H4 | 130 | +0.27 | -0.09 | 37% | -0.08 | 8/28 |
 | momentum H1 | 130 | +0.04 | -0.20 | 33% | -0.46 | 7/28 |
@@ -125,8 +130,9 @@ Conclusion: every family loses most of its edge out of sample - the classic
 selection-optimism signature (train Sharpe well above test Sharpe). Only mean
 reversion keeps a non-negative test Sharpe, best on D1 (+0.16, 17 of 28 symbols
 positive), and even that is far below its in-sample promise. Momentum and the
-regime variant fail walk-forward at every timeframe. Fold-level data:
-`results/wfo_*.csv`.
+regime variant fail walk-forward at every timeframe; the regime gate does not
+rescue mean reversion either (D1: +0.04 fold mean, median -0.02, 13 of 28
+symbols positive). Fold-level data: `results/wfo_*.csv`.
 
 ## 6. Complete grids
 
@@ -137,6 +143,7 @@ Full per-symbol grids (Sharpe for every parameter combination) are in `results/`
 - momentum + regime: `grid_momentum_regime_H1.md`, `_H4.md`, `_D1.md`
 - matching `sweep_*.csv` files with every metric (return, drawdown, trades, costs, blown flag)
 - walk-forward fold data: `wfo_*.csv`
+- pairs cointegration scan: `pairs_scan_D1.csv`
 
 ## 7. Data quality notes
 
@@ -144,12 +151,61 @@ Full per-symbol grids (Sharpe for every parameter combination) are in `results/`
   also missing at the broker, so they cannot be repaired.
 - Old broker history contains zero spreads (e.g. XAUUSD H1 before ~2015); the backtester
   floors those at the symbol's median spread instead of assuming free trades.
+- USDCAD, USDCHF and USDJPY are degenerate in the single-instrument backtests: the USD
+  conversion marks one base unit at its USD value, which is identically 1.0 for USD-base
+  pairs, so strategies trade floating-point noise and only pay spread costs. Their grid
+  rows are meaningless; pairs trading avoids this by using raw quote-currency prices
+  with USD-notional-normalized positions.
 
 ## 8. Engineering checks
 
 - Buy-and-hold through the engine reproduces `close[-1] - open[0] - spread` exactly.
 - No look-ahead: signals execute on the next bar's open; swing points are confirmed `k` bars late.
 - The updater is idempotent: a second run leaves every CSV byte-identical.
+
+## 9. Pairs trading (D1)
+
+`scripts/pairs.py`: every combination of the 28 instruments (378 pairs) is screened
+with Engle-Granger cointegration on log prices - regress log y on log x, ADF-test the
+residual spread, estimate the half-life from an AR(1). Dropped: |corr| > 0.995
+(mechanical spreads between two pairs sharing a currency), half-life > 250 bars,
+fewer than 500 overlapping bars. The best pairs, each instrument used at most once,
+are then traded with a rolling z-score of the spread (window 60, enter at |z| > 2,
+exit inside 0.5), 10,000 USD notional per unit and 10,000 USD starting equity, paying
+the relative spread of both legs. Prices are raw quote-currency prices: with P&L
+normalized by USD notional the conversion cancels, and it sidesteps the degenerate
+USD-base marking of the single-instrument engine (section 7).
+
+129 pairs pass the filters. Backtests of the selected pairs:
+
+| Pair | ADF p | Half-life | Sharpe | Return % | Max DD % | Trades | Costs $ |
+|---|---|---|---|---|---|---|---|
+| CADCHF/XAUUSD | 0.00 | 71 | 0.51 | +42.4 | -6.9 | 154 | 289 |
+| USDCHF/XAGUSD | 0.00 | 50 | 0.31 | +26.0 | -15.5 | 128 | 278 |
+| EURGBP/NZDCAD | 0.00 | 170 | 0.31 | +37.5 | -16.7 | 211 | 305 |
+| EURAUD/GBPAUD | 0.00 | 107 | 0.21 | +18.9 | -21.6 | 172 | 646 |
+| AUDUSD/USDCAD | 0.01 | 213 | 0.18 | +39.1 | -18.8 | 375 | 2,257 |
+| NZDCHF/USDJPY | 0.01 | 154 | 0.14 | +24.0 | -29.8 | 198 | 568 |
+| AUDCAD/EURUSD | 0.00 | 172 | 0.14 | +24.6 | -16.2 | 315 | 3,087 |
+| CADJPY/GBPJPY | 0.00 | 143 | 0.11 | +11.2 | -14.0 | 223 | 858 |
+| AUDCHF/CHFJPY | 0.00 | 183 | 0.03 | -24.9 | -70.7 | 323 | 3,236 |
+| AUDNZD/GBPUSD | 0.02 | 235 | -0.17 | -47.6 | -56.6 | 328 | 3,252 |
+
+9 of 10 positive, median Sharpe +0.16. Caveat: cointegration is measured on the same
+history that is traded, so selection is in-sample and the table is optimistic.
+
+Walk-forward version (`--walkforward`: anchored, first 50 % of history as training,
+3 test folds, pairs and legs re-selected on the training window only):
+
+| Fold | Test window | Pairs | Mean SR | Median SR | Positive |
+|---|---|---|---|---|---|
+| 1 | 1998-12 -> 2008-04 | 9 | +0.01 | +0.05 | 6/9 |
+| 2 | 2008-04 -> 2017-08 | 9 | +0.05 | -0.06 | 3/9 |
+| 3 | 2017-08 -> 2026-12 | 10 | -0.02 | -0.06 | 3/10 |
+
+All folds: mean Sharpe +0.01, median -0.02, 12 of 28 pair-folds positive. The
+in-sample pairs edge does not survive re-selection either - the same
+selection-optimism signature as the single-instrument strategies (section 5).
 
 ## Reproduction
 
@@ -159,6 +215,7 @@ python scripts\update_data.py                     # refresh data (MT5 terminal m
 python scripts\sweep.py --strategy meanrev --timeframe D1 --symbols <SYMS>
 python scripts\deflated_sharpe.py --strategy momentum --timeframe D1
 python scripts\walkforward.py --strategy meanrev --timeframe D1 --units 10000
+python scripts\pairs.py --timeframe D1 --walkforward
 ```
 
 Notes: the MT5 Python package treats plain `datetime` arguments as local time but

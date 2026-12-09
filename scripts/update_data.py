@@ -13,6 +13,7 @@ Examples:
     python scripts/update_data.py --timeframe D1
     python scripts/update_data.py --full
     python scripts/update_data.py --repair
+    python scripts/update_data.py --since 1990-01-01 --timeframe D1
 """
 import argparse
 import logging
@@ -29,16 +30,18 @@ DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 PAGE = 50000                            # max bars per MT5 request
 SERVER_OFFSET_WARN = 60                 # seconds
 
-# Per-timeframe settings: MT5 constant, candle size, gap threshold for --repair.
+# Per-timeframe settings: MT5 constant, candle size, gap threshold for --repair,
+# and the longest span one copy_rates_range request may cover (the terminal
+# rejects huge ranges with 'Invalid params').
 TIMEFRAMES = {
     "M15": {"mt5": mt5.TIMEFRAME_M15, "candle": pd.Timedelta(minutes=15),
-            "hole": pd.Timedelta(hours=20)},
+            "hole": pd.Timedelta(hours=20), "span": pd.Timedelta(days=120)},
     "H1": {"mt5": mt5.TIMEFRAME_H1, "candle": pd.Timedelta(hours=1),
-           "hole": pd.Timedelta(hours=20)},
+           "hole": pd.Timedelta(hours=20), "span": pd.Timedelta(days=730)},
     "H4": {"mt5": mt5.TIMEFRAME_H4, "candle": pd.Timedelta(hours=4),
-           "hole": pd.Timedelta(hours=12)},
+           "hole": pd.Timedelta(hours=12), "span": pd.Timedelta(days=1826)},
     "D1": {"mt5": mt5.TIMEFRAME_D1, "candle": pd.Timedelta(days=1),
-           "hole": pd.Timedelta(days=2, hours=12)},
+           "hole": pd.Timedelta(days=2, hours=12), "span": pd.Timedelta(days=18262)},
 }
 
 log = logging.getLogger("update_data")
@@ -64,6 +67,9 @@ def parse_args(argv=None):
                         help="re-download the whole available history and overwrite the files")
     parser.add_argument("--repair", action="store_true",
                         help="re-fetch suspicious intraday holes inside the stored range")
+    parser.add_argument("--since",
+                        help="also fetch history from this date (e.g. 1990-01-01) and merge it "
+                             "in; never shrinks the stored file")
     parser.add_argument("--data-dir", type=Path, default=default_dir,
                         help=f"where the CSVs live (default: {default_dir})")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -139,25 +145,30 @@ def fetch_all(symbol, timeframe):
 
 
 def fetch_history(symbol, start, timeframe):
-    """Fetch [start, now], retrying while the terminal is still syncing older data."""
+    """Fetch [start, now] in bounded windows, retrying busy windows.
+
+    One huge range request is rejected by the terminal ('Invalid params'), so
+    the span is sliced per timeframe. Every window advances the cursor, so the
+    loop always terminates; gaps stay visible to --repair / the next run.
+    """
+    cfg = TIMEFRAMES[timeframe]
     frames = []
-    cursor = start
-    stale = 0
-    for _ in range(12):
-        chunk = fetch_candles(symbol, cursor, utc_now(), timeframe)
-        if chunk.empty:
-            break
-        frames.append(chunk)
-        new_last = chunk["datetime"].max()
-        if new_last > cursor:
-            cursor = new_last
-            stale = 0
-            continue
-        # No progress: the terminal may still be downloading, wait and retry.
-        stale += 1
-        if stale > 3:
-            break
-        time.sleep(1.5)
+    cursor = pd.Timestamp(start)
+    now = utc_now()
+    while cursor < now:
+        end = min(now, cursor + cfg["span"])
+        chunk = None
+        for attempt in range(4):
+            try:
+                chunk = fetch_candles(symbol, cursor, end, timeframe)
+                break
+            except RuntimeError:
+                if attempt == 3:
+                    raise
+                time.sleep(1.5)
+        if chunk is not None and not chunk.empty:
+            frames.append(chunk)
+        cursor = end
     return merge(*frames)
 
 
@@ -216,7 +227,7 @@ def find_holes(df, candle, threshold):
     return list(zip(df["datetime"].shift(1)[mask], df["datetime"][mask]))
 
 
-def update_symbol(symbol, data_dir, timeframe, full=False, repair=False):
+def update_symbol(symbol, data_dir, timeframe, full=False, repair=False, since=None):
     cfg = TIMEFRAMES[timeframe]
     path = data_dir / f"{symbol}_{timeframe}.csv"
     existing = None if full else read_csv(path)
@@ -249,6 +260,17 @@ def update_symbol(symbol, data_dir, timeframe, full=False, repair=False):
             log.info("%s %s: repaired %d of %d hole(s)", symbol, timeframe,
                      len(holes) - remaining, len(holes))
 
+    if since is not None:
+        before = len(merged)
+        earlier = fetch_history(symbol, pd.Timestamp(since), timeframe)
+        merged = merge(earlier, merged)  # stored candles win on overlap
+        if len(merged) > before:
+            log.info("%s %s: deepened %d -> %d candles (now from %s)", symbol, timeframe,
+                     before, len(merged), merged["datetime"].min())
+        else:
+            log.info("%s %s: no older history available before %s", symbol, timeframe,
+                     merged["datetime"].min())
+
     if changed(existing, merged):
         write_csv(merged, path)
 
@@ -273,7 +295,7 @@ def main(argv=None):
         for symbol in symbols:
             try:
                 update_symbol(symbol, args.data_dir, args.timeframe,
-                              full=args.full, repair=args.repair)
+                              full=args.full, repair=args.repair, since=args.since)
             except Exception as exc:  # keep going with the remaining symbols
                 failures += 1
                 log.error("%s: FAILED - %s", symbol, exc)
