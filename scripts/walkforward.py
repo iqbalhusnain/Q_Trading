@@ -65,7 +65,8 @@ def main():
 
     fold_rows = []
     summary_rows = []
-    for symbol in symbols:
+    for idx, symbol in enumerate(symbols, 1):
+        print(f"[{idx}/{len(symbols)}] {symbol}", flush=True)
         df, fx = prepare_candles(symbol, args.timeframe)
         units = args.units if args.units is not None else lot_units(symbol)
 

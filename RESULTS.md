@@ -232,10 +232,20 @@ exit {0.7,0.8,0.9} = 81 combos, 5 folds, 50 % train):
 | Run | Folds | Train SR | Test SR | Folds + | Median OOS SR | Symbols + |
 |---|---|---|---|---|---|---|
 | tp_oscillator D1 | 136 | +0.38 | -0.04 | 48% | +0.03 | 15/28 |
+| tp_oscillator H4 | 131 | +0.36 | -0.11 | 44% | -0.04 | 12/28 |
 
 Same verdict as every other family: the in-sample fit does not carry into re-selected
 out-of-sample windows - consistent with the paper's own caveat that its Sharpe advantage
-over buy-and-hold depends on how empty (no-trade) periods are counted.
+over buy-and-hold depends on how empty (no-trade) periods are counted. H4 is worse than
+D1, so the paper's "lower timeframes are richer" hope is not confirmed here.
+
+Exploratory marginals over folds (post-hoc - hypotheses, not conclusions): window 32
+and k = 12 have the best test Sharpe on *both* timeframes (D1 median +0.26 / +0.16;
+H4 +0.04 / +0.09), and entry 0.2 is the best entry on both. Exit thresholds disagree
+between timeframes (D1 favors 0.7, H4 favors 0.9), so that knob is noise. The one
+condition that is stable across two independent datasets is therefore: long backward
+window (32), k = 12 pivots, entry 0.2 - favourable, but only modestly, and chosen after
+seeing the results.
 
 ## Reproduction
 
