@@ -247,6 +247,11 @@ condition that is stable across two independent datasets is therefore: long back
 window (32), k = 12 pivots, entry 0.2 - favourable, but only modestly, and chosen after
 seeing the results.
 
+Validation on unseen data: that narrowed hypothesis (window 32, k 12, entry 0.2, exit
+free over 0.7-0.9) was then run once on H1, a timeframe never used in the search:
+mean OOS Sharpe -0.04, median +0.01, 13 of 28 symbols positive. The favourable region
+does not carry over - it was selection noise from the marginals, not a stable edge.
+
 ## Reproduction
 
 ```powershell
