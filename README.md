@@ -5,9 +5,12 @@ Learning quantitative trading by working through *Quantitative Trading* by Ernes
 ## Data
 
 - Symbols: 26 FX pairs plus XAUUSD and XAGUSD (28 instruments)
-- Timeframe: M15 candles, exported from MT5 as
+- Timeframes: M15, H1, H4 and D1 candles, downloaded from a personal research account
+  at Exness through the MetaTrader 5 Python API as
   `datetime,open,high,low,close,volume,spread,real_volume`
-- Raw CSVs live in `m15_data/` locally and are **not committed**. `scripts/update_data.py` can append missing candles to an existing file or download a symbol's full history when the file is missing.
+- Raw CSVs live in `m15_data/` locally and are **not committed or redistributed**.
+  `scripts/update_data.py` can append missing candles to an existing file, download a
+  symbol's full history when the file is missing, or deepen old history with `--since`.
 
 ## Roadmap
 
@@ -52,6 +55,17 @@ scripts/
   strategies.py      # signal generators (mean reversion, momentum, regime filters)
   run_backtest.py    # single backtest runner
   sweep.py           # parameter grid search
+  walkforward.py     # anchored walk-forward validation
+  deflated_sharpe.py # multiple-testing correction (Deflated Sharpe Ratio)
+  pairs.py           # pairs trading: cointegration scan + walk-forward
 results/             # full sweep results (CSV + grid tables)
 reports/             # local-only plots (gitignored)
 ```
+
+## Data source and disclaimer
+
+Historical candles were downloaded for personal research from an Exness MetaTrader 5
+account using the `MetaTrader5` Python package. This project is not affiliated with,
+endorsed by, or sponsored by Exness or MetaQuotes; their names and products belong to
+them. No broker market data is redistributed - only the download script and derived
+statistics are published. Nothing here is investment advice.
