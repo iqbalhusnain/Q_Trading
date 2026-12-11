@@ -16,7 +16,8 @@ import pandas as pd
 
 from backtest import (BARS_PER_YEAR, RESAMPLE_RULES, format_stats, plot_equity,
                       resample_candles, run_backtest)
-from strategies import mean_reversion_zscore, meanrev_regime, momentum_ma, momentum_regime
+from strategies import (mean_reversion_zscore, meanrev_regime, momentum_ma,
+                        momentum_regime, tp_oscillator_strategy)
 
 STRATEGIES = {
     "meanrev": lambda df, a: mean_reversion_zscore(df, window=a.window, entry=a.entry, exit=a.exit),
@@ -24,6 +25,8 @@ STRATEGIES = {
     "meanrev_regime": lambda df, a: meanrev_regime(df, window=a.window, entry=a.entry,
                                                    exit=a.exit, k=a.k),
     "momentum_regime": lambda df, a: momentum_regime(df, fast=a.fast, slow=a.slow, k=a.k),
+    "tp_oscillator": lambda df, a: tp_oscillator_strategy(df, window=a.window, k=a.k,
+                                                         entry=a.entry, exit=a.exit),
 }
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -54,7 +54,8 @@ def deflated_sharpe(sr, sr_trials, n_obs, skew, kurt):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--strategy", required=True,
-                        choices=["meanrev", "momentum", "meanrev_regime", "momentum_regime"])
+                        choices=["meanrev", "momentum", "meanrev_regime", "momentum_regime",
+                                 "tp_oscillator"])
     parser.add_argument("--timeframe", required=True, choices=sorted(BARS_PER_YEAR))
     parser.add_argument("--symbols", nargs="+", help="subset (default: all in the sweep CSV)")
     parser.add_argument("--min-days", type=int, default=60,

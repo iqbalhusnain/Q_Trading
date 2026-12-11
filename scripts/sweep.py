@@ -22,7 +22,8 @@ import pandas as pd
 
 from backtest import BARS_PER_YEAR, run_backtest
 from run_backtest import POINTS, REPORT_DIR, lot_units, prepare_candles
-from strategies import mean_reversion_zscore, meanrev_regime, momentum_ma, momentum_regime
+from strategies import (mean_reversion_zscore, meanrev_regime, momentum_ma,
+                        momentum_regime, tp_oscillator_strategy)
 
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
 
@@ -32,7 +33,8 @@ def parse_args():
     parser.add_argument("--symbols", nargs="+", default=["EURUSD"], choices=sorted(POINTS))
     parser.add_argument("--timeframe", default="M15", choices=sorted(BARS_PER_YEAR))
     parser.add_argument("--strategy", default="meanrev",
-                        choices=["meanrev", "momentum", "meanrev_regime", "momentum_regime"])
+                        choices=["meanrev", "momentum", "meanrev_regime", "momentum_regime",
+                                 "tp_oscillator"])
     parser.add_argument("--windows", nargs="+", type=int, default=[48, 96, 192])
     parser.add_argument("--entries", nargs="+", type=float, default=[1.0, 1.5, 2.0, 2.5, 3.0])
     parser.add_argument("--exits", nargs="+", type=float, default=[0.0, 0.5, 1.0])
@@ -67,6 +69,12 @@ def combinations(args):
         for f, s, k in product(args.fasts, args.slows, args.ks):
             yield ({"fast": f, "slow": s, "k": k},
                    partial(momentum_regime, fast=f, slow=s, k=k))
+    elif args.strategy == "tp_oscillator":
+        for w, k, e, x in product(args.windows, args.ks, args.entries, args.exits):
+            if e >= x:  # the oscillator entry must sit below its exit
+                continue
+            yield ({"window": w, "k": k, "entry": e, "exit": x},
+                   partial(tp_oscillator_strategy, window=w, k=k, entry=e, exit=x))
     else:
         for w, e, x, k in product(args.windows, args.entries, args.exits, args.ks):
             yield ({"window": w, "entry": e, "exit": x, "k": k},

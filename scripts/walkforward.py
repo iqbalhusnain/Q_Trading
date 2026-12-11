@@ -37,7 +37,8 @@ def sharpe_of(returns):
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--strategy", required=True,
-                        choices=["meanrev", "momentum", "meanrev_regime", "momentum_regime"])
+                        choices=["meanrev", "momentum", "meanrev_regime", "momentum_regime",
+                                 "tp_oscillator"])
     parser.add_argument("--timeframe", required=True, choices=sorted(BARS_PER_YEAR))
     parser.add_argument("--symbols", nargs="+", choices=sorted(POINTS))
     parser.add_argument("--folds", type=int, default=5, help="number of test windows")

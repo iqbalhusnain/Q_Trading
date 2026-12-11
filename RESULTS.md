@@ -210,6 +210,33 @@ All folds: mean Sharpe +0.01, median -0.02, 12 of 28 pair-folds positive. The
 in-sample pairs edge does not survive re-selection either - the same
 selection-optimism signature as the single-instrument strategies (section 5).
 
+## 10. TP-oscillator turning-point model
+
+El-Yaniv & Faynburd (arXiv:1209.0127) predict a continuous "TP oscillator" instead of
+direction: 0 at confirmed troughs, 1 at peaks, interpolated between. `strategies.py`
+implements it on alternating pivots of degree k (`tp_oscillator`), plus a trading model
+(`tp_oscillator_strategy`): features are normalized backward-window prices and Fourier
+amplitude/phase coefficients; a ridge regression is refit every 128 bars on the history
+that is fully determined at that time (a pivot is final only once the next opposite
+pivot is confirmed, so labels never use the future) and predicts the oscillator bar by
+bar; long while the prediction is below `entry` (near a trough), short above `exit`
+(near a peak), holding in between.
+
+Causality check: signals on EURUSD D1 are identical when the history is truncated after
+6,000 bars. Single-run example: EURUSD D1 1971-2026 (window 8, k 10, 0.2/0.8) gives
+Sharpe 0.29 with 81 trades and no blow-up.
+
+Walk-forward (grid: window {8,16,32} x k {6,12,24} x entry {0.1,0.2,0.3} x
+exit {0.7,0.8,0.9} = 81 combos, 5 folds, 50 % train):
+
+| Run | Folds | Train SR | Test SR | Folds + | Median OOS SR | Symbols + |
+|---|---|---|---|---|---|---|
+| tp_oscillator D1 | 136 | +0.38 | -0.04 | 48% | +0.03 | 15/28 |
+
+Same verdict as every other family: the in-sample fit does not carry into re-selected
+out-of-sample windows - consistent with the paper's own caveat that its Sharpe advantage
+over buy-and-hold depends on how empty (no-trade) periods are counted.
+
 ## Reproduction
 
 ```powershell
