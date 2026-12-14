@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from tp_oscillator import (alternating, pivots_degree, pivots_impact,
                            pivots_momentum, tp_oscillator)
-from tp_svr import features, fit_select, labels_at
+from tp_svr_replication import features, fit_select, labels_at
 
 
 def _series(n=400, seed=0):
@@ -142,7 +142,7 @@ def test_task_no_lookahead():
 
 def test_trade_execution_lag():
     """A signal at close i cannot change the equity at bar i (fills at open i+1)."""
-    from tp_svr import simulate
+    from tp_svr_replication import simulate
     n = 60
     rng = np.random.default_rng(2)
     o = 1 + np.cumsum(rng.normal(0, 1e-3, n))
