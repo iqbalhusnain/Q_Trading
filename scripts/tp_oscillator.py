@@ -199,9 +199,11 @@ def alternating(pivots):
 def tp_oscillator(close, pivots):
     """TP oscillator (Definition 4): 0 at troughs, 1 at peaks, linear between.
 
-    NaN before the first and after the last pivot (the paper's alternating
-    sequence has first/last exceptions; we leave those regions undefined
-    rather than inventing values).
+    Past the last pivot the paper leaves the oscillator undefined (its first/
+    last-element exception). We extend it through the open swing with a
+    provisional pivot at the running extreme since the last pivot - causal and
+    keeps labels usable near a segment's end. Before the first pivot it
+    stays NaN.
     """
     close = np.asarray(close, dtype=float)
     n = len(close)
@@ -222,4 +224,22 @@ def tp_oscillator(close, pivots):
     gamma[inside] = vals
     gamma[times[types == 0]] = 0.0
     gamma[times[types == 1]] = 1.0
+
+    # open last swing: provisional pivot at the running extreme since the last pivot
+    last = times[-1]
+    tail = close[last:]
+    if len(tail) > 1:
+        if types[-1] == 0:  # waiting for a peak
+            prov = np.maximum.accumulate(tail)
+            denom = prov - values[-1]
+            gamma[last:] = np.where(denom > 0,
+                                   np.clip((tail - values[-1]) / np.where(denom > 0, denom, 1), 0, 1),
+                                   0.0)
+        else:              # waiting for a trough
+            prov = np.minimum.accumulate(tail)
+            denom = values[-1] - prov
+            gamma[last:] = np.where(denom > 0,
+                                   np.clip((values[-1] - tail) / np.where(denom > 0, denom, 1), 0, 1),
+                                   0.0)
+        gamma[last] = 0.0 if types[-1] == 0 else 1.0
     return gamma

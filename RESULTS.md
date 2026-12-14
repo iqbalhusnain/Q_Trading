@@ -393,6 +393,34 @@ p = 0.37.
 Conclusion: no evidence that SVR or Fourier features provide incremental predictive
 value over ridge, and no tradable edge after costs on this data.
 
+## 13. SVR replication - corrected protocol and predictive-power audit
+
+The section 12 replication was audited and corrected; full details, deviations and
+numbers are in [RESEARCH_TP_SVR.md](RESEARCH_TP_SVR.md). Confirmed issues: the feature
+at bar t included close[t] while the target was the oscillator at t; training and
+validation labels shared one cutoff; tasks were independent windows without carried
+equity; spreads were imputed from the full series; margin wipe-outs were not counted as
+trades; long/short could not open a short from cash; the impact-pivot guard emptied the
+validation segment. All are fixed and covered by 16 causality/leakage/accounting tests.
+
+Corrected protocol: continuous non-overlapping 60-bar test windows (504/60/60), one
+carried account per model, identical dates for every model and buy & hold, spreads paid.
+
+Long/cash mean OOS Sharpe over 28 instruments: ridge +0.03, SVR prices +0.01, SVR
+Fourier +0.04, SVR both +0.03, z-score mean reversion +0.07, buy & hold +0.10; no
+pairwise difference is significant (Wilcoxon p >= 0.12).
+
+Predictive power (independent of trading): information coefficients against executable
+forward returns are indistinguishable from zero for every SVR variant (BH q = 0.98,
+mean IC between -0.003 and +0.005 at horizons 1-20 bars). Only the z-score and 5-bar
+momentum baselines show a small reversal effect (|IC| <= 0.035, q < 0.03). No predictor
+shows continuation. Decile spreads are <= 0.06 % per 5 days and non-monotone.
+
+Threshold selection is degenerate: SVR-both picks T_low = 0 in 67 % of windows, 67 % of
+windows have tied minima and 96 % of those ties resolve to T_low = 0; the median SVR
+prediction is nearly constant within a window (std 0.00), and 98 % of its values sit
+above T_high - hence the near-absent trading activity.
+
 ## Reproduction
 
 ```powershell
