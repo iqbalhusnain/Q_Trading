@@ -35,7 +35,8 @@ STAT_LABELS = {
 
 
 def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
-                 spread_mult=1.0, fx=None, bars_per_year=BARS_PER_YEAR["M15"]):
+                 spread_mult=1.0, fx=None, bars_per_year=BARS_PER_YEAR["M15"],
+                 invest_all=False):
     """Run a backtest.
 
     df: candle DataFrame with datetime/open/high/low/close/spread columns.
@@ -43,6 +44,8 @@ def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
     units: position size when target is 1 (100000 = 1 standard lot of the base currency).
     point: price value of one spread point for this symbol.
     spread_mult: stress-test factor applied to the recorded spread.
+    invest_all: binary long/cash targets. Spend available cash at the next
+        ask and keep those units until exit. Overrides fixed units.
 
     Returns (equity Series, stats dict).
     """
@@ -61,7 +64,9 @@ def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
     n = len(df)
     fx_arr = fx.reindex(df.index).to_numpy(dtype=float) if fx is not None else np.ones(n)
     s = df["spread"].to_numpy(dtype=float) * point * spread_mult * fx_arr
-    desired_all = target.to_numpy(dtype=float) * units
+    if invest_all and not target.isin([0, 1]).all():
+        raise ValueError("invest_all requires binary long/cash targets")
+    desired_all = target.to_numpy(dtype=float) * (1 if invest_all else units)
 
     equity = np.empty(n)
     cash = initial_equity
@@ -74,11 +79,13 @@ def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
     for i in range(n):
         if i > 0:
             desired = desired_all[i - 1]  # signal from the previous close
+            if invest_all and desired:
+                desired = pos if pos else cash / (o[i] + s[i])
             if desired != pos:
                 trade = desired - pos
                 price = o[i] + s[i] if trade > 0 else o[i]
                 cash -= trade * price
-                costs += abs(trade) * s[i]
+                costs += (max(trade, 0) if invest_all else abs(trade)) * s[i]
                 pos = desired
                 trades += 1
         if pos != 0:
@@ -95,6 +102,9 @@ def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
     eq = pd.Series(equity, index=df.index, name="equity")
     stats = performance_stats(eq, df["close"], initial_equity, trades, costs, bars_in_market,
                               units, blown, bars_per_year)
+    if invest_all:
+        # Match the earliest possible fill and mark the final holding at bid.
+        stats["buy_hold_pnl"] = initial_equity * (c[-1] / (o[1] + s[1]) - 1) if n > 1 else 0
     return eq, stats
 
 
