@@ -129,6 +129,12 @@ def match_rate(pred_times, actual_times, tol=MATCH_TOL):
     return precision, recall
 
 
+def restrict_to_reference(frame, reference="ridge"):
+    """Keep only bars where the reference model predicts - identical OOS dates."""
+    ref = set(frame.loc[frame["model"] == reference, "bar"])
+    return frame[frame["bar"].isin(ref)]
+
+
 def main():
     parser = ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--preds", default=str(REPORTS / "tp_svr_preds.csv.gz"))
@@ -146,7 +152,7 @@ def main():
         frame = preds[preds["symbol"] == symbol].copy()
         extra = pd.DataFrame({"symbol": symbol, "model": "momentum5",
                               "bar": np.arange(len(c)), "pred": momentum5(c)})
-        frame = pd.concat([frame, extra], ignore_index=True)
+        frame = restrict_to_reference(pd.concat([frame, extra], ignore_index=True))
         frame = frame.dropna(subset=["pred"])
         st = starts.get(symbol, np.array([]))
         frame["window"] = window_index(frame["bar"].to_numpy(), st) if len(st) else -1

@@ -89,19 +89,25 @@ def parse_args():
     return parser.parse_args()
 
 
+def causal_spread(raw):
+    """Keep recorded spreads; fill missing/invalid ones with the past-only median."""
+    seen = pd.Series(np.where(raw > 0, raw, np.nan))
+    med = seen.expanding(min_periods=1).median().to_numpy()
+    out = np.where(raw > 0, raw, med)
+    return np.where(np.isnan(out), 0.0, out)  # nothing observed yet
+
+
 def load_symbol(symbol, timeframe):
     """Open, close and spread (price units).
 
     Missing spreads (zero in old broker history) are replaced by the median of
-    the *past* nonzero spreads only - an expanding median - never by a value
-    computed from future observations.
+    the *past* nonzero spreads only - never by a value computed from future
+    observations - and recorded spreads are kept untouched.
     """
     df = pd.read_csv(DATA_DIR / f"{symbol}_{timeframe}.csv", parse_dates=["datetime"])
     raw = df["spread"].to_numpy(dtype=float) * POINTS[symbol]
-    seen = pd.Series(np.where(raw > 0, raw, np.nan))
-    filled = seen.expanding(min_periods=1).median().to_numpy()
-    filled = np.where(np.isnan(filled), 0.0, filled)  # nothing observed yet
-    return df["open"].to_numpy(dtype=float), df["close"].to_numpy(dtype=float), filled
+    return (df["open"].to_numpy(dtype=float), df["close"].to_numpy(dtype=float),
+            causal_spread(raw))
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +278,7 @@ class Account:
         self.exits = 0
         self.trades = []          # return of every completed trade
         self.trade_start = 1.0
+        self.dead = False
 
     def _open(self, pos, price):
         self.units = self.wealth / price
@@ -294,6 +301,7 @@ class Account:
             self.exits += 1
         self.wealth, self.pos, self.units = 0.0, 0, 0.0
         self.realized = -1.0  # the whole initial capital is lost
+        self.dead = True
 
     def step(self, open_, close, spread, action):
         """Execute ``action`` at the open, then mark to the close.
@@ -302,6 +310,8 @@ class Account:
         sell: close a long / open a short (receives the bid),
         close: exit whatever position is held.
         """
+        if self.dead:
+            return 0.0
         if action == "buy":
             if self.pos == -1:
                 self._close(self.units * (self.entry - (open_ + spread)))
@@ -366,10 +376,13 @@ def run_account(o, c, s, values, t_lows, t_highs, bounds, model, side):
     acc = Account()
     curve = np.zeros(len(c))
     positions = np.zeros(len(c), dtype=int)
+    first_bar = bounds[0][0]
     for (start, end) in bounds:
         for i in range(start, end):
             action = None
-            if i > start:
+            if i > first_bar:
+                # the previous bar's signal executes here, even across a window
+                # boundary (its thresholds belong to the previous window)
                 action = action_for(model, values[i - 1], t_lows[i - 1],
                                     t_highs[i - 1], acc.pos, side)
             mark = acc.step(o[i], c[i], s[i], action)

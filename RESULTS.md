@@ -421,6 +421,28 @@ windows have tied minima and 96 % of those ties resolve to T_low = 0; the median
 prediction is nearly constant within a window (std 0.00), and 98 % of its values sit
 above T_high - hence the near-absent trading activity.
 
+A second baseline run after the follow-up audit fixes (section 14) is preserved as
+`results/tp_svr_corrected_v2_D1.csv`: mean OOS Sharpe ridge +0.07, SVR prices +0.10, SVR
+Fourier +0.02, SVR both +0.06, mean reversion +0.08, buy & hold +0.10, with no
+significant pairwise difference. SVR information coefficients remain indistinguishable
+from zero (BH q >= 0.51).
+
+## 14. Conditional mean reversion
+
+Full report: [RESEARCH_CONDITIONAL_MEAN_REVERSION.md](RESEARCH_CONDITIONAL_MEAN_REVERSION.md).
+Six reported bugs were confirmed and fixed with regression tests (provisional downswing
+inversion, dropped window-boundary signals, spread overwriting, post-wipeout trades,
+range-minimum queries, baseline date alignment); three more were found and fixed in the
+new analysis code.
+
+Findings: the 96-bar z-score has a small but consistent negative IC against executable
+forward returns at every horizon from 1 to 40 bars (mean -0.005 to -0.038, BH q <= 0.038,
+bootstrap CIs excluding zero), strongest in trending/volatile regimes (-0.065/-0.073).
+~60 % of +-2 z extremes never revert within 40 bars; excursions are symmetric
+(MAE -2.7 %, MFE +2.6 %). The best portfolio (equal-weight long-only, exit at z >= 0)
+reaches Sharpe +0.04 with a -14 % drawdown, falling to +0.02 at twice the spread, and
+the IC flips sign before 1999. Statistically detectable reversal, no economic edge.
+
 ## Reproduction
 
 ```powershell

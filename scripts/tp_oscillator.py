@@ -102,13 +102,13 @@ def _sparse(a, fn):
     return levels
 
 
-def _range(levels, l, r):
-    """Range maximum over inclusive [l, r] for arrays of endpoints."""
+def _range(levels, l, r, fn=np.maximum):
+    """Range query over inclusive [l, r] for arrays of endpoints (fn picks min or max)."""
     out = np.empty(len(l))
     j = np.floor(np.log2(r - l + 1)).astype(int)
     for jj in np.unique(j):
         m = j == jj
-        out[m] = np.maximum(levels[jj][l[m]], levels[jj][r[m] - (1 << jj) + 1])
+        out[m] = fn(levels[jj][l[m]], levels[jj][r[m] - (1 << jj) + 1])
     return out
 
 
@@ -124,7 +124,7 @@ def pivots_impact(close, gamma):
     mn = _sparse(close, np.minimum)
     idx = np.arange(n)
     up = _range(mx, idx, np.minimum(nxt_lo, n - 1)) / close      # max after / price
-    down = close / _range(mn, idx, np.minimum(nxt_hi, n - 1))    # price / min after
+    down = close / _range(mn, idx, np.minimum(nxt_hi, n - 1), np.minimum)  # price / min after
     trough = up >= 1 + gamma
     peak = down >= 1 + gamma
     both = trough & peak  # a bar can qualify both ways; keep the stronger swing
@@ -209,19 +209,20 @@ def tp_oscillator(close, pivots):
     n = len(close)
     gamma = np.full(n, np.nan)
     times, values, types = pivots.times, pivots.values, pivots.types
-    if len(times) < 2:
+    if len(times) == 0:
         return gamma
-    pos = np.searchsorted(times, np.arange(n), side="right") - 1
-    inside = (pos >= 0) & (pos + 1 < len(times))
-    p = pos[inside]
-    q = p + 1
-    trough = np.where(types[p] == 0, values[p], values[q])
-    peak = np.where(types[p] == 0, values[q], values[p])
-    denom = peak - trough
-    good = denom > 0
-    vals = np.full(len(p), np.nan)
-    vals[good] = np.clip((close[inside][good] - trough[good]) / denom[good], 0.0, 1.0)
-    gamma[inside] = vals
+    if len(times) >= 2:
+        pos = np.searchsorted(times, np.arange(n), side="right") - 1
+        inside = (pos >= 0) & (pos + 1 < len(times))
+        p = pos[inside]
+        q = p + 1
+        trough = np.where(types[p] == 0, values[p], values[q])
+        peak = np.where(types[p] == 0, values[q], values[p])
+        denom = peak - trough
+        good = denom > 0
+        vals = np.full(len(p), np.nan)
+        vals[good] = np.clip((close[inside][good] - trough[good]) / denom[good], 0.0, 1.0)
+        gamma[inside] = vals
     gamma[times[types == 0]] = 0.0
     gamma[times[types == 1]] = 1.0
 
@@ -235,11 +236,12 @@ def tp_oscillator(close, pivots):
             gamma[last:] = np.where(denom > 0,
                                    np.clip((tail - values[-1]) / np.where(denom > 0, denom, 1), 0, 1),
                                    0.0)
-        else:              # waiting for a trough
+        else:              # waiting for a trough: 0 at the provisional low, 1 at the peak
             prov = np.minimum.accumulate(tail)
             denom = values[-1] - prov
-            gamma[last:] = np.where(denom > 0,
-                                   np.clip((values[-1] - tail) / np.where(denom > 0, denom, 1), 0, 1),
-                                   0.0)
+            gamma[last:] = np.where(
+                denom > 0,
+                np.clip((tail - prov) / np.where(denom > 0, denom, 1), 0, 1),
+                1.0)
         gamma[last] = 0.0 if types[-1] == 0 else 1.0
     return gamma

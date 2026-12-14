@@ -12,6 +12,7 @@ from argparse import Namespace
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -267,6 +268,80 @@ def test_short_accounting_symmetric():
     assert positions[1] == -1
     assert curve[-1] > 1.0
     assert acc.entries == 1 and acc.exits == 0
+
+
+# --- regression tests for the audited bugs ------------------------------------
+
+def test_provisional_downswing_not_inverted():
+    """After a peak, a monotone decline must drive the oscillator toward 0, not pin it at 1."""
+    close = np.concatenate([np.linspace(100, 110, 30), np.linspace(109, 95, 30)])
+    piv = alternating(pivots_degree(close, 5))
+    assert piv.types[-1] == 1, "test needs the last pivot to be a peak"
+    gamma = tp_oscillator(close, piv)
+    tail = gamma[piv.times[-1]:]
+    assert tail[0] == 1.0
+    assert tail[-1] < 0.5, "continuous decline should approach 0"
+
+
+def test_window_boundary_signal_executes():
+    """The last signal of a window must trade at the first bar of the next window."""
+    n = 120
+    o = np.full(n, 1.0)
+    c = np.full(n, 1.0)
+    s = np.zeros(n)
+    values = np.full(n, np.nan)
+    values[0:60] = 0.5
+    values[59] = 0.1  # buy signal at the last close of window 1
+    lows = np.full(n, np.nan)
+    lows[0:60] = 0.3
+    highs = np.full(n, np.nan)
+    highs[0:60] = 0.7
+    _, pos, _ = run_account(o, c, s, values, lows, highs, [(0, 60), (60, 120)],
+                            "svr_both", "long-cash")
+    assert pos[60] == 1, "fill must happen at the first bar of window 2"
+
+
+def test_recorded_spreads_preserved():
+    """Valid recorded spreads must be kept; only missing ones are imputed from the past."""
+    from tp_svr_replication import causal_spread
+    raw = np.array([2.0, 0.0, 4.0, 0.0, 0.0, 6.0])
+    got = causal_spread(raw)
+    assert got[0] == 2.0 and got[2] == 4.0 and got[5] == 6.0   # recorded values kept
+    assert got[1] == 2.0        # median of {2}
+    assert got[3] == 3.0 and got[4] == 3.0  # median of {2, 4}
+
+
+def test_no_trades_after_wipeout():
+    """After a margin call the account stays dead - no zero-sized trades."""
+    acc = Account()
+    acc.step(1.0, 1.0, 0.0, "buy")
+    acc.wipe()
+    entries = acc.entries
+    acc.step(1.0, 1.0, 0.0, "buy")
+    acc.step(1.0, 1.0, 0.0, "buy")
+    assert acc.entries == entries
+
+
+def test_range_minimum_query():
+    """The shared range query must honor the requested operation (min, not max)."""
+    from tp_oscillator import _range, _sparse
+    a = np.random.default_rng(0).random(200) * 10
+    levels = _sparse(a, np.minimum)
+    left = np.array([0, 5, 50, 190])
+    right = np.array([10, 25, 100, 199])
+    got = _range(levels, left, right, np.minimum)
+    expect = [a[i:j + 1].min() for i, j in zip(left, right)]
+    assert np.allclose(got, expect)
+
+
+def test_baseline_alignment():
+    """Baselines must be restricted to the same out-of-sample bars as the models."""
+    from tp_svr_ic import restrict_to_reference
+    frame = pd.DataFrame({"model": ["ridge"] * 3 + ["svr_both"] * 2,
+                          "bar": [10, 11, 12, 10, 11]})
+    extra = pd.DataFrame({"model": ["momentum5"] * 5, "bar": [8, 9, 10, 11, 12]})
+    out = restrict_to_reference(pd.concat([frame, extra], ignore_index=True))
+    assert sorted(out.loc[out["model"] == "momentum5", "bar"]) == [10, 11, 12]
 
 
 if __name__ == "__main__":
