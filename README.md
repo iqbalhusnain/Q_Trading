@@ -58,6 +58,9 @@ scripts/
   walkforward.py     # anchored walk-forward validation
   deflated_sharpe.py # multiple-testing correction (Deflated Sharpe Ratio)
   pairs.py           # pairs trading: cointegration scan + walk-forward
+  tp_oscillator.py   # TP pivots (degree/momentum/impact), Appendix A alternation
+  tp_svr.py          # SVR turning-point replication (TpRMSE, rolling protocol)
+  test_causality.py  # causality tests for the turning-point pipeline
 results/             # full sweep results (CSV + grid tables)
 reports/             # local-only plots (gitignored)
 ```

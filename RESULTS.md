@@ -252,6 +252,115 @@ free over 0.7-0.9) was then run once on H1, a timeframe never used in the search
 mean OOS Sharpe -0.04, median +0.01, 13 of 28 symbols positive. The favourable region
 does not carry over - it was selection noise from the marginals, not a stable edge.
 
+## 11. SVR turning-point replication (El-Yaniv & Faynburd)
+
+Full replication of arXiv:1209.0127 on our data:
+
+- `scripts/tp_oscillator.py` - the paper's three pivot definitions (degree, momentum,
+  impact), the Appendix A alternating-pivot extraction, and the TP oscillator.
+- `scripts/tp_svr.py` - features, RBF epsilon-SVR, exact TpRMSE, threshold selection,
+  the rolling train/validation/test protocol, and the trading application.
+- `scripts/test_causality.py` - 10 automated causality tests (`python -m pytest
+  scripts/test_causality.py -q`), all passing.
+
+### Audit of the earlier ridge implementation (section 10)
+
+| Aspect | Earlier ridge version | Paper | Status |
+|---|---|---|---|
+| Pivot types | degree only | degree, momentum, impact | 2 of 3 missing |
+| Alternation | keep more extreme on repeated type | Appendix A: discard phase then improve from the discarded set | simplified |
+| Oscillator | (x-T)/(P-T), 0.5 outside pivots | Definition 4 | formula matches; outside-pivot fill deviates |
+| Features | window / last price, DC skipped, raw amplitudes | min-max normalized prices + normalized Fourier amplitude/phase | normalization deviates |
+| Regressor | ridge | epsilon-SVR, RBF | different |
+| Hyper-parameters | none | C/sigma/epsilon grid + T_low/T_high by TpRMSE | missing |
+| Loss | fixed 0.2/0.8 thresholds | exact TpRMSE | missing |
+| Protocol | refit every 128 bars, 2000-bar cap | rolling 504/60/60 train/valid/test | different |
+| Trading | long/short, hold between | long/cash hysteresis (primary) | different rule |
+| Labels | finalized pivots only | not discussed | stricter here, kept |
+| Costs / sizing | spread / fixed lot | none / all-in | replication adds costs, uses all-in |
+
+### Protocol as implemented
+
+50 tasks per symbol spread evenly over each symbol's history. Each task: train
+504 bars, validate 60, test 60. SVR grid C {0.1, 1, 100} x gamma {100, 1, 1e-4}
+(= 1/sigma^2) x epsilon {0.01, 0.05, 0.1}; thresholds on a 0.01 grid with
+T_low < T_high. Degree pivots k = 10, window 8, TpRMSE selects both the SVR
+hyper-parameters and the thresholds on validation. Trades are all-in, execute at the
+next bar's open and pay the recorded spread. Both the paper's long/cash rule and a
+long/short adaptation are simulated.
+
+### Deviations from the paper
+
+1. Instruments: 28 FX pairs/metals instead of the DJIA index.
+2. Transaction costs: the spread is charged (the paper ignores friction).
+3. Raw quote-currency prices (no USD conversion) - Sharpe and % returns are
+   per-instrument scale-free, and this avoids the degenerate USD-base marking of
+   RESULTS.md section 7.
+4. Label finalization: training/validation labels are used only where they are final
+   at the test start (pivots settled and a confirmation horizon old). The paper trains
+   with hindsight over the whole segment; ours is stricter to exclude look-ahead.
+5. Impact pivots: crossings have an unbounded horizon, so a 250-bar guard applies to
+   label finalization (degree and momentum pivots are exact: k and w bars).
+6. Normalization details the paper leaves open: prices min-max to [0, 1] per window;
+   Fourier amplitude divided by the window length; phase of non-DC bins only; features
+   not standardized (the RBF gamma grid spans the scale range instead).
+7. The paper's printed oscillator formula is ambiguous (PDF extraction); we use
+   (x - T)/(P - T), the only form consistent with Definition 4's stated 0-at-trough,
+   1-at-peak behavior.
+8. Threshold grid restricted to T_low < T_high.
+9. Tasks with fewer than 5 labeled validation bars are skipped (6 of 50 at the very
+   start of EURUSD's history).
+10. Appendix A phase 2 considers every discarded same-type pivot between the
+    same-type neighbors; phase 1 ties keep the first pivot.
+11. sklearn gamma = 1/sigma^2 of the paper's kernel.
+
+### Results (D1, 50 tasks per instrument)
+
+Long/cash (the paper's rule), 28 instruments:
+
+| Model | Mean OOS SR | Median OOS SR | Mean task SR | Mean task ret % | Symbols positive | Trades |
+|---|---|---|---|---|---|---|
+| ridge | +0.03 | -0.05 | +0.27 | +0.04 | 46% | 747 |
+| SVR prices | +0.07 | +0.06 | +0.37 | +0.06 | 57% | 109 |
+| SVR Fourier | +0.07 | +0.01 | +0.35 | +0.06 | 50% | 443 |
+| SVR prices + Fourier | +0.03 | +0.04 | +0.28 | +0.01 | 54% | 154 |
+| buy & hold | +0.14 | +0.11 | +0.18 | +0.40 | 68% | 1400 |
+
+Long/short adaptation:
+
+| Model | Mean OOS SR | Median OOS SR | Mean task SR | Mean task ret % | Symbols positive | Trades |
+|---|---|---|---|---|---|---|
+| ridge | -0.04 | -0.05 | -0.01 | -0.07 | 36% | 1148 |
+| SVR prices | +0.06 | +0.02 | +0.26 | +0.07 | 54% | 153 |
+| SVR Fourier | +0.00 | -0.01 | +0.08 | -0.02 | 50% | 691 |
+| SVR prices + Fourier | -0.01 | -0.07 | +0.12 | -0.02 | 46% | 238 |
+| buy & hold | +0.14 | +0.11 | +0.18 | +0.40 | 68% | 1400 |
+
+Paired Wilcoxon signed-rank tests over the 28 per-symbol OOS Sharpes (long/cash;
+long/short in the CSV): SVR both vs ridge p = 0.94, vs SVR prices p = 0.57, vs SVR
+Fourier p = 0.27, vs buy & hold p = 0.12; ridge vs buy & hold p = 0.03 (buy & hold
+significantly better); SVR prices vs buy & hold p = 0.40; SVR Fourier vs buy & hold
+p = 0.37.
+
+### Interpretation
+
+- Fourier features add no incremental value: SVR Fourier equals SVR prices in mean
+  OOS Sharpe (+0.07) and adding Fourier to prices does not improve on either.
+- SVR does not beat our existing ridge in any comparison (all p >= 0.27).
+- Nothing beats buy & hold; ridge (p = 0.03) and SVR long/short (p = 0.04) lose to it
+  significantly.
+- The SVR models trade rarely: 91 % of tasks have no trade at all (TpRMSE pushes the
+  thresholds to extremes; median T_low = 0.0). When they do trade the per-task return
+  is decent (+0.86 % for SVR both), but averaged over all tasks it is +0.01 % - this is
+  exactly the empty-period caveat the paper itself raises in section 9.7.6.
+- Consistency across instruments: 54 % of symbols positive for SVR both vs 68 % for
+  buy & hold; per-symbol OOS Sharpe spans -0.50 to +0.59 - no stable group.
+- EURUSD alone looked promising during validation (+0.26 vs +0.16 for buy & hold) and
+  did not generalize - a reminder that single-instrument conclusions are noise.
+
+Conclusion: no evidence that SVR or Fourier features provide incremental predictive
+value over ridge, and no tradable edge after costs on this data.
+
 ## Reproduction
 
 ```powershell
@@ -261,6 +370,8 @@ python scripts\sweep.py --strategy meanrev --timeframe D1 --symbols <SYMS>
 python scripts\deflated_sharpe.py --strategy momentum --timeframe D1
 python scripts\walkforward.py --strategy meanrev --timeframe D1 --units 10000
 python scripts\pairs.py --timeframe D1 --walkforward
+python scripts\tp_svr.py --symbols EURUSD        # SVR turning-point replication
+python -m pytest scripts\test_causality.py -q    # causality tests
 ```
 
 Notes: the MT5 Python package treats plain `datetime` arguments as local time but
