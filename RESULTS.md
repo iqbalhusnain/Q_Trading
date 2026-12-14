@@ -1,7 +1,7 @@
 # Experiment log
 
-Backtest results on Exness MT5 data, all 28 instruments (26 FX pairs + XAUUSD + XAGUSD).
-Generated 2026-12-09.
+Sections 1–10 use Exness MT5 data for 28 instruments (26 FX pairs + XAUUSD + XAGUSD).
+The original report was generated on 2026-12-09. Section 11 uses a separate public sample.
 
 > Every number here is in-sample unless stated otherwise. Parameter grids were searched
 > after seeing results, so winners are optimistic estimates, not expected future returns.
@@ -251,6 +251,38 @@ Validation on unseen data: that narrowed hypothesis (window 32, k 12, entry 0.2,
 free over 0.7-0.9) was then run once on H1, a timeframe never used in the search:
 mean OOS Sharpe -0.04, median +0.01, 13 of 28 symbols positive. The favourable region
 does not carry over - it was selection noise from the marginals, not a stable edge.
+
+## 11. Turning-point SVR
+
+**Exploratory implementation check on public EURUSD D1 only.** The existing
+section 10 ridge results do not measure the paper's SVR. The new runner
+uses rolling out-of-sample blocks, a long/cash account and native quotes.
+Its returns are not directly comparable to the fixed-unit long/short runs.
+
+The [public EURUSD series](https://github.com/ejtraderLabs/historical-data/blob/fbd29b3cd85c0eea4f6e8b81c053f98fb3de22fd/EURUSD/EURUSDd1.csv)
+has 2,400 daily rows from 2012-12-04 to 2022-03-04. For a separate test
+checkout, rename Date to datetime and tick_volume to volume, round the
+integer-like OHLC points to whole points and divide by 100,000. Treat
+prices as bid and assume a constant spread of 10 points (one pip) since
+the source has no spreads. Save as m15_data/EURUSD_D1.csv in that checkout.
+Keep the original broker data separate.
+
+Run `python scripts/run_tp_svr.py` and repeat with `--prices-only`.
+Defaults are 8 past closes, degree 10 and 504/60/60 train/validation/test bars.
+The first possible fill was 2015-02-09 and the last mark was 2022-03-04.
+Results below use scikit-learn 1.8.0 and include all idle test days.
+
+| Model | Cumulative return | Annualized daily Sharpe | Max drawdown | Fills | Time invested |
+|---|---:|---:|---:|---:|---:|
+| SVR with Fourier features | +3.82% | 0.19 | -8.03% | 12 | 13.73% |
+| SVR with prices only | +7.73% | 0.38 | -5.46% | 14 | 11.44% |
+| Buy and hold | -3.24% | -0.02 | -14.78% | 1 | 100% |
+
+Both SVRs fitted 23 of 31 blocks. The other eight targeted cash because
+there were too few pivots. The Fourier version completed six round trips
+and the price-only version seven. The Fourier features did not improve
+this sample. With so few trades and no measured costs beyond an assumed
+spread, these results cannot establish a tradable edge.
 
 ## Reproduction
 

@@ -3,3 +3,4 @@ numpy>=1.26
 matplotlib>=3.8
 statsmodels>=0.14
 MetaTrader5>=5.0
+scikit-learn>=1.3
