@@ -59,32 +59,64 @@ def permute_stratified(durations, groups, rng):
 
 
 def causal_history(df, data):
-    """Chronological eligibility per opportunity: prior opportunities resolved strictly
-    before the current entry timestamp (calendar time across instruments)."""
-    entry = np.array([data[r.symbol]["dates"].iloc[r.bar + 1] for r in df.itertuples()])
-    sched = np.array([data[r.symbol]["dates"].iloc[min(r.bar + 21, len(data[r.symbol]) - 1)]
-                      for r in df.itertuples()])
-    durations = build_durations(df)
+    """Chronological eligibility per opportunity.
+
+    A prior opportunity may inform the current one only if its *scheduled*
+    exit timestamp is strictly before the current entry timestamp (calendar
+    time across instruments). Scheduled exits are read from the instrument's
+    actual date series length - never from the number of dictionary fields.
+    """
+    entry, sched, signal = [], [], []
+    for i, r in enumerate(df.itertuples()):
+        dates = data[r.symbol]["dates"]
+        n = len(dates)
+        if r.bar + 21 >= n:
+            raise ValueError(f"opportunity {i} ({r.symbol} bar {r.bar}) has no "
+                             "complete holding period - excluded explicitly")
+        signal.append(dates.iloc[r.bar])
+        entry.append(dates.iloc[r.bar + 1])
+        sched.append(dates.iloc[r.bar + 21])
+    entry, sched = np.array(entry), np.array(sched)
+    assert (np.array(signal) < entry).all() and (entry < sched).all()
+
     order = np.argsort(entry, kind="stable")
-    resolved = []  # (scheduled exit, duration) of opportunities already fully resolved
-    elig = []
+    resolved = []  # (scheduled exit, duration) of already resolved opportunities
+    elig, unresolved = [], []
     for pos in order:
         prior = [d for (ex, d) in resolved if ex < entry[pos]]
+        n_unresolved = len(resolved) - len(prior)
         elig.append((pos, np.asarray(prior)))
-        resolved.append((sched[pos], int(durations[pos])))
-    return elig
+        unresolved.append(n_unresolved)
+        resolved.append((sched[pos], int(build_durations(df)[pos])))
+    stamps = pd.DataFrame({"opportunity": range(len(df)),
+                           "symbol": df["symbol"].to_numpy(),
+                           "signal_bar": df["bar"].to_numpy(),
+                           "signal_ts": signal, "entry_ts": entry, "scheduled_exit_ts": sched,
+                           "eligible_history": [len(v) for _, v in elig],
+                           "unresolved_excluded": unresolved,
+                           "latest_eligible_exit_ts": [max((ex for ex, _ in resolved
+                                                            if ex < entry[p]), default=pd.NaT)
+                                                       for p in order]})
+    return elig, stamps
 
 
-def causal_assignments(elig, durations, n_sim, seed):
-    """Vectorized causal duration assignments, one row per simulation."""
+def causal_assignments(elig, n_opportunities, n_sim, seed, hold_bars=20):
+    """Vectorized causal duration assignments (rows = simulations).
+
+    Every opportunity starts at the full hold duration. Only an independently
+    generated randomized early-exit decision - with probability and duration
+    distribution estimated from opportunities fully resolved before the
+    current entry - can overwrite it. The recipient's own realized duration is
+    never consulted.
+    """
     rng = np.random.default_rng(seed)
-    assign = np.tile(durations, (n_sim, 1))
+    assign = np.full((n_sim, n_opportunities), hold_bars, dtype=np.int16)
     prob_rows = []
     for pos, prior in elig:
         if len(prior) < MIN_HISTORY:
             continue
-        early = prior[prior < 20]
-        p = len(early) / len(prior) if len(prior) else 0.0
+        early = prior[prior < hold_bars]
+        p = len(early) / len(prior)
         prob_rows.append({"opportunity": pos, "history": len(prior),
                           "p_early": p, "early_durations": len(early)})
         decide = rng.random(n_sim) < p
@@ -144,13 +176,23 @@ def main():
     S.to_csv(OUT / "stratified_simulations.csv.gz", index=False, compression="gzip")
 
     # strictly causal: 10,000 simulations
-    elig = causal_history(df, data)
-    assign, probs = causal_assignments(elig, durations, N_SIM, SEED_CAUSAL)
+    elig, stamps = causal_history(df, data)
+    stamps.to_csv(OUT / "opportunity_timestamps.csv", index=False)
+    assign, probs = causal_assignments(elig, len(df), N_SIM, SEED_CAUSAL)
     probs.to_csv(OUT / "causal_probability_history.csv", index=False)
-    C = simulate(M, assign)
+    eligible = np.array(sorted(p for p, pr in elig if len(pr) >= MIN_HISTORY))
+    C = simulate(M[eligible], assign[:, eligible])   # identical scored sample
     C.to_csv(OUT / "causal_simulations.csv.gz", index=False, compression="gzip")
-    eligible = sorted(p for p, pr in elig if len(pr) >= MIN_HISTORY)
     causal_actual = tail_metrics(actual_arr[eligible])
+    abc = df.iloc[eligible][["A_hold_pct", "B_early_exit_pct", "C_flip_pct"]]
+    abc_metrics = pd.DataFrame([{"strategy": s, "mean": abc[s].mean(),
+                                 "median": abc[s].median(), "worst": abc[s].min(),
+                                 "es95": tail_metrics(abc[s])["es95"]}
+                                for s in abc.columns])
+    abc_metrics.to_csv(OUT / "actual_eligible_strategy_metrics.csv", index=False)
+    df.iloc[eligible][["symbol", "bar", "repeat_bar"]].assign(
+        entry_ts=stamps.sort_values("opportunity").iloc[eligible]["entry_ts"].to_numpy()
+    ).to_csv(OUT / "actual_eligible_opportunities.csv", index=False)
 
     summary = pd.DataFrame([
         percentile_summary(actual, G, "mean", "global"),

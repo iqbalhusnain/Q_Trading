@@ -6,8 +6,8 @@
     "causal": 7
   },
   "min_history": 50,
-  "eligible_causal": 389,
-  "warmup_excluded": 50,
+  "eligible_causal": 387,
+  "warmup_excluded": 52,
   "durations": {
     "2": 32,
     "3": 21,
