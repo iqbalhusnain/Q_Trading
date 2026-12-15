@@ -83,6 +83,7 @@ class Fill:
     cash_after: float
     equity_after: float
     reason: str = "signal"
+    position_id: int = 0
 
 
 @dataclass
@@ -124,6 +125,8 @@ class ExecutionEngine:
     fills: list = field(init=False, default_factory=list)
     pending: dict = field(init=False, default_factory=dict)
     seen_orders: set = field(init=False, default_factory=set)
+    rejections: list = field(init=False, default_factory=list)
+    expired: list = field(init=False, default_factory=list)
     last_bid: Optional[float] = field(init=False, default=None)
     last_ask: Optional[float] = field(init=False, default=None)
 
@@ -153,8 +156,13 @@ class ExecutionEngine:
         self.pending.pop(order_id, None)
 
     # -- valuation ----------------------------------------------------------
-    def mark(self, bid: float, ask: float) -> float:
-        """Record quotes and return liquidation-value equity."""
+    def mark(self, bid: float, ask: float, timestamp=None) -> float:
+        """Record quotes, enforce insolvency and return liquidation-value equity.
+
+        The failure policy applies on every valuation (open marks, close marks,
+        fills): equity <= 0 fails the account, freezes the terminal equity and
+        cancels pending orders. Subsequent marks return the frozen value.
+        """
         validate_price(bid, "bid")
         validate_price(ask, "ask")
         if ask < bid:
@@ -162,7 +170,11 @@ class ExecutionEngine:
         self.last_bid, self.last_ask = bid, ask
         if self.status == AccountStatus.FAILED:
             return self.terminal_equity
-        return self._equity(bid, ask)
+        equity = self._equity(bid, ask)
+        if equity <= 0:
+            self._fail(timestamp, equity)
+            return self.terminal_equity
+        return equity
 
     def _unrealized(self, bid, ask):
         q = self.pos.quantity
@@ -178,36 +190,49 @@ class ExecutionEngine:
     def state(self) -> AccountState:
         bid = self.last_bid or self.pos.avg_entry
         ask = self.last_ask or bid
-        equity = self.terminal_equity if self.status == AccountStatus.FAILED \
-            else self._equity(bid, ask)
-        price = bid
-        return AccountState(self.status, self.cash, self.realized,
-                            self._unrealized(bid, ask) if self.status == AccountStatus.ACTIVE else 0.0,
-                            equity, abs(self.pos.quantity) * price * self.multiplier,
-                            self.pos.quantity * price * self.multiplier, self.fees,
+        if self.status == AccountStatus.FAILED:
+            equity = self.terminal_equity
+            unreal = equity - self.cash  # keeps equity = cash + unrealized
+        else:
+            equity = self._equity(bid, ask)
+            unreal = self._unrealized(bid, ask)
+        return AccountState(self.status, self.cash, self.realized, unreal, equity,
+                            abs(self.pos.quantity) * bid * self.multiplier,
+                            self.pos.quantity * bid * self.multiplier, self.fees,
                             self.failed_at)
 
     # -- execution ----------------------------------------------------------
     def execute(self, timestamp, bid: float, ask: float):
-        """Execute every pending market order at this bar's quotes."""
+        """Execute pending market orders at this bar's quotes.
+
+        Per-order processing: each order is removed from pending before it is
+        attempted, a rejection is recorded and re-raised, and earlier fills of
+        the batch stand. Marking first means a gap that exhausts equity is
+        recognized before any discretionary order executes.
+        """
         validate_price(bid, "bid")
         validate_price(ask, "ask")
         if ask < bid:
             raise ValueError("ask below bid")
-        self.mark(bid, ask)
+        self.mark(bid, ask, timestamp)
+        if self.status == AccountStatus.FAILED:
+            self.pending.clear()
+            return []
         new_fills = []
         for oid in sorted(self.pending):
-            if self.status == AccountStatus.FAILED:
-                break
             order = self.pending[oid]
             if order.submitted_at is not None and timestamp is not None \
                     and order.submitted_at >= timestamp:
                 raise ValueError("order cannot execute on or before its submission bar")
-            new_fills.append(self._fill(order, timestamp, bid, ask))
-        for order in new_fills:
-            self.pending.pop(order.order_id, None)
-        if self.status == AccountStatus.FAILED:
-            self.pending.clear()
+            try:
+                fill = self._fill(order, timestamp, bid, ask)
+            except Exception as exc:
+                self.pending.pop(oid, None)
+                self.rejections.append({"order_id": oid, "reason": str(exc),
+                                        "timestamp": timestamp})
+                raise
+            self.pending.pop(oid, None)
+            new_fills.append(fill)
         return new_fills
 
     def _fill(self, order, timestamp, bid, ask):
@@ -220,37 +245,45 @@ class ExecutionEngine:
         new = prev + delta
         avg = self.pos.avg_entry
         realized = 0.0
-        if prev != 0 and (prev > 0) != (new > 0) or (prev != 0 and abs(new) < abs(prev)):
+        if prev != 0 and ((prev > 0) != (new > 0) or abs(new) < abs(prev)):
             closing = min(abs(prev), abs(delta))
             realized = (closing * (price - avg) if prev > 0 else closing * (avg - price))
         if new == 0:
             avg_new = 0.0
         elif prev == 0 or (prev > 0) != (new > 0):
-            avg_new = price                      # reversal: remainder opens here
+            avg_new = price
         elif abs(new) > abs(prev):
             avg_new = (avg * abs(prev) + price * abs(delta)) / abs(new)
         else:
-            avg_new = avg                        # partial reduction
+            avg_new = avg
         commission = self.commission_per_unit * abs(delta)
-        self.realized += realized * self.multiplier
-        self.cash += realized * self.multiplier - commission
+        realized_m = realized * self.multiplier
+        # proposed post-fill state, fully computed before any mutation
+        cash_after = self.cash + realized_m - commission
+        unreal = (new * (bid - avg_new) if new > 0
+                  else abs(new) * (avg_new - ask) if new < 0 else 0.0) * self.multiplier
+        equity_after = cash_after + unreal
+        increasing = abs(new) > abs(prev)
+        if increasing and abs(new) * price * self.multiplier > self.max_leverage * max(equity_after, 1e-12):
+            raise ValueError("leverage limit exceeded")
+
+        self.realized += realized_m
+        self.cash = cash_after
         self.fees += commission
         self.pos.quantity = new
         self.pos.avg_entry = avg_new
         if new != 0 and prev == 0:
             self.pos.position_id += 1
-        equity = self._equity(bid, ask)
         fill = Fill(fill_id=f"F{len(self.fills) + 1}", order_id=order.order_id,
                     timestamp=timestamp, symbol=order.symbol, side=order.side,
                     signed_qty_delta=delta, prev_qty=prev, new_qty=new, bid=bid,
                     ask=ask, price=price, spread=spread, slippage=slip * abs(delta),
-                    commission=commission, realized_pnl=realized * self.multiplier,
-                    cash_after=self.cash, equity_after=equity, reason=order.reason)
+                    commission=commission, realized_pnl=realized_m,
+                    cash_after=self.cash, equity_after=equity_after,
+                    reason=order.reason, position_id=self.pos.position_id)
         self.fills.append(fill)
-        if equity <= 0:
-            self._fail(timestamp, equity)
-        elif abs(new) * price * self.multiplier > self.max_leverage * max(equity, 1e-12):
-            raise ValueError("leverage limit exceeded")
+        if equity_after <= 0:
+            self._fail(timestamp, equity_after)
         return fill
 
     def _fail(self, timestamp, equity):
@@ -260,15 +293,23 @@ class ExecutionEngine:
         self.pending.clear()
 
     def liquidate(self, timestamp, bid, ask, reason="end_of_data"):
-        """Close any open position at the given quotes."""
+        """Close any open position at the given quotes (idempotent)."""
         if self.status == AccountStatus.FAILED or self.pos.quantity == 0:
             return []
-        order = Order(f"LIQ-{len(self.seen_orders)}", self.pos.symbol,
+        order = Order(f"LIQ-P{self.pos.position_id}", self.pos.symbol,
                       "sell" if self.pos.quantity > 0 else "buy",
                       abs(self.pos.quantity), submitted_at=None, reason=reason)
+        if order.order_id in self.seen_orders:
+            return []
         self.seen_orders.add(order.order_id)
         self.pending[order.order_id] = order
         return self.execute(timestamp, bid, ask)
+
+    def expire_pending(self, reason="expired"):
+        """Cancel every pending order, recording why."""
+        for oid in sorted(self.pending):
+            self.expired.append({"order_id": oid, "reason": reason})
+        self.pending.clear()
 
 
 class ChronologicalRunner:
@@ -284,16 +325,26 @@ class ChronologicalRunner:
         self.on_bar = on_bar
 
     def run(self, bars):
-        """bars: iterable of dicts with timestamp, open, high, low, close, spread."""
+        """bars: iterable of dicts with timestamp, open, high, low, close, spread.
+
+        Event order per bar: execute earlier orders at the open, mark at the
+        close, then call ``on_bar`` with the completed bar. Orders submitted by
+        the callback are first eligible at a later open. On the final bar any
+        pending order is expired and an open position is liquidated exactly
+        once at the final close quotes.
+        """
         prev = None
         for bar in bars:
             bid, ask = bar["open"], bar["open"] + bar["spread"]
             if prev is not None:
                 self.engine.execute(bar["timestamp"], bid, ask)
-            last = bar
-            self.on_bar(self.engine, bar["timestamp"], bar)
+                self.engine.mark(bar["close"], bar["close"] + bar["spread"], bar["timestamp"])
+            if self.engine.status != AccountStatus.FAILED:
+                self.on_bar(self.engine, bar["timestamp"], bar)
             prev = bar
-        if prev is not None and self.engine.pos.quantity != 0:
-            self.engine.liquidate(prev["timestamp"], prev["close"],
-                                 prev["close"] + prev["spread"])
+        if prev is not None:
+            self.engine.expire_pending("expired_at_end_of_data")
+            if self.engine.pos.quantity != 0 and self.engine.status != AccountStatus.FAILED:
+                self.engine.liquidate(prev["timestamp"], prev["close"],
+                                      prev["close"] + prev["spread"])
         return self.engine

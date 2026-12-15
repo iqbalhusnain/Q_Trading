@@ -34,3 +34,20 @@ frozen (no recovery), pending orders are cancelled and all further orders are re
 - Financing/swap is not modeled (no historical swap data).
 - The package layout is consolidated into one module to avoid premature abstraction; it can
   be split when strategy integration arrives.
+
+## Rejection, failure and final-bar policy (2A.1)
+
+- Orders execute per order, sorted by ID. Each is removed from pending before the fill is
+  attempted; a rejection is recorded in `engine.rejections` (order ID, reason, timestamp)
+  and re-raised. Earlier fills of the batch stand, and execute() never duplicates a fill.
+- Leverage is checked only when exposure increases (a closing order always executes).
+  The proposed post-fill quantity, price, fee, unrealized P&L, equity and notional are
+  computed before the account is mutated.
+- Insolvency is enforced on every valuation - open marks, close marks and fills. When
+  equity <= 0 the account FAILED: terminal equity frozen (never recovers), pending orders
+  cancelled, all later submissions rejected. state() keeps equity = cash + unrealized by
+  reporting the reconciling unrealized at failure.
+- The runner processes each bar as: fills at the open, mark at the close, then the
+  callback (skipped once the account has failed). On the final bar pending orders are
+  expired with reason `expired_at_end_of_data` and any open position is liquidated once,
+  with the deterministic order ID `LIQ-P<position_id>`; a second call is a no-op.

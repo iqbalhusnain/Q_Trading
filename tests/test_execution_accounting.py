@@ -114,3 +114,43 @@ def test_synthetic_scenarios_exported():
     out = pd.DataFrame(rows)
     out.to_csv(OUT / "synthetic_trade_examples.csv", index=False)
     assert (np.abs(out["equity_prod"] - out["equity_ref"]) < TOL).all()
+
+
+def test_independent_reference_replay_commissions_slippage_reversal():
+    """Hand-derived prices and fees from the submitted orders and quotes.
+
+    Quotes: bar1 bid 100 spread 2 (ask 102); bar2 bid 110 spread 2 (ask 112);
+    bar3 bid 105 spread 4 (ask 109). commission 0.5/unit, slippage 0.5 x spread.
+      o1 buy  2 @ bar1: price 102 + 1 = 103, fee 1.0
+      o2 sell 3 @ bar2: price 110 - 1 = 109, closes 2 long (+12), opens 1 short, fee 1.5
+      o3 buy  2 @ bar3: rejected (submitted and executed at the same timestamp)
+    """
+    eng = ExecutionEngine(initial_capital=1000.0, commission_per_unit=0.5,
+                          slippage_frac=0.5)
+    ref = ReferenceAccount(1000.0)
+    eng.submit(Order("o1", "XX", "buy", 2, submitted_at=0))
+    eng.submit(Order("o2", "XX", "sell", 3, submitted_at=1))
+    fills = eng.execute(1, 100.0, 102.0)
+    assert len(fills) == 1 and fills[0].price == 103.0 and fills[0].commission == 1.0
+    ref.apply(fills[0].signed_qty_delta, fills[0].price, fills[0].commission)
+
+    eng.submit(Order("o3", "XX", "buy", 2, submitted_at=3))
+    fills2 = eng.execute(2, 110.0, 112.0)
+    assert len(fills2) == 1 and fills2[0].price == 109.0 and fills2[0].commission == 1.5
+    ref.apply(fills2[0].signed_qty_delta, fills2[0].price, fills2[0].commission)
+    assert eng.pos.quantity == -1 and eng.pos.avg_entry == 109.0
+    assert eng.realized == 12.0
+    assert eng.cash == 1009.5
+    assert eng.fees == 2.5
+
+    before = (len(eng.fills), eng.pos.quantity, eng.cash)
+    with pytest.raises(ValueError):
+        eng.execute(3, 105.0, 109.0)   # o3 cannot execute at its submission timestamp
+    assert (len(eng.fills), eng.pos.quantity, eng.cash) == before
+    assert eng.pending == {}
+
+    equity = eng.state().equity
+    ref_equity = ref.equity(105.0, 109.0)
+    assert np.isclose(equity, ref_equity)
+    assert np.isclose(eng.cash, ref.cash + ref.qty * ref.avg)
+    assert np.isclose(equity, 1009.5 + (-1) * (109.0 - 109.0))

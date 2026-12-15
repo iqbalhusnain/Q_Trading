@@ -1,0 +1,5 @@
+defect,before,after
+1 rejection atomic,fill recorded + order pending after leverage error; retry doubled position,"no fill, qty 0, cash/equity 100, fees 0, pending empty, rejection recorded"
+2 insolvency on marks,mark() did not fail the account; equity could recover,"every mark enforces failure: terminal -50 frozen, orders rejected"
+3 close mark before callback,callback ran without a close mark,"fill at open, mark at close, then callback; observed qty 1, cash 1000, unrealized 30, equity 1030"
+4 final-bar cleanup,final-close order stayed pending; liquidation id nondeterministic,"pending expired with reason, single LIQ-P<id> fill, second call is a no-op"
