@@ -132,25 +132,34 @@ def test_independent_reference_replay_commissions_slippage_reversal():
     fills = eng.execute(1, 100.0, 102.0)
     assert len(fills) == 1 and fills[0].price == 103.0 and fills[0].commission == 1.0
     ref.apply(fills[0].signed_qty_delta, fills[0].price, fills[0].commission)
+    assert np.isclose(ref.equity(100.0, 102.0), 993.00)
+    assert np.isclose(eng.state().equity, 993.00)
 
     eng.submit(Order("o2", "XX", "sell", 3, submitted_at=1))
     fills2 = eng.execute(2, 110.0, 112.0)
     assert len(fills2) == 1 and fills2[0].price == 109.0 and fills2[0].commission == 1.5
     ref.apply(fills2[0].signed_qty_delta, fills2[0].price, fills2[0].commission)
+    assert np.isclose(ref.equity(110.0, 112.0), 1006.50)
+    assert np.isclose(eng.state().equity, 1006.50)
     assert eng.pos.quantity == -1 and eng.pos.avg_entry == 109.0
     assert eng.realized == 12.0
     assert eng.cash == 1009.5
     assert eng.fees == 2.5
 
     eng.submit(Order("o3", "XX", "buy", 2, submitted_at=3))
-    before = (len(eng.fills), eng.pos.quantity, eng.cash)
+    before = (len(eng.fills), eng.pos.quantity, eng.cash, eng.fees)
     with pytest.raises(ValueError):
         eng.execute(3, 105.0, 109.0)   # o3 cannot execute at its submission timestamp
-    assert (len(eng.fills), eng.pos.quantity, eng.cash) == before
+    assert (len(eng.fills), eng.pos.quantity, eng.cash, eng.fees) == before
     assert eng.pending == {}
+    assert [r["order_id"] for r in eng.rejections] == ["o3"]   # recorded exactly once
+    retry = (len(eng.fills), eng.pos.quantity, eng.cash, eng.fees)
+    assert eng.execute(4, 105.0, 109.0) == []                  # cannot fill later
+    assert (len(eng.fills), eng.pos.quantity, eng.cash, eng.fees) == retry
 
     equity = eng.state().equity
     ref_equity = ref.equity(105.0, 109.0)
     assert np.isclose(equity, ref_equity)
     assert np.isclose(eng.cash, ref.cash + ref.qty * ref.avg)
     assert np.isclose(equity, 1009.5 + (-1) * (109.0 - 109.0))
+    assert np.isclose(ref.equity(105.0, 109.0), 1009.50)

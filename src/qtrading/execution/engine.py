@@ -221,10 +221,10 @@ class ExecutionEngine:
         new_fills = []
         for oid in sorted(self.pending):
             order = self.pending[oid]
-            if order.submitted_at is not None and timestamp is not None \
-                    and order.submitted_at >= timestamp:
-                raise ValueError("order cannot execute on or before its submission bar")
             try:
+                if order.submitted_at is not None and timestamp is not None \
+                        and order.submitted_at >= timestamp:
+                    raise ValueError("order cannot execute on or before its submission bar")
                 fill = self._fill(order, timestamp, bid, ask)
             except Exception as exc:
                 self.pending.pop(oid, None)
