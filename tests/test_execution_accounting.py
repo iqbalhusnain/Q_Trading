@@ -134,7 +134,6 @@ def test_independent_reference_replay_commissions_slippage_reversal():
     assert len(fills) == 1 and fills[0].price == 103.0 and fills[0].commission == 1.0
     ref.apply(fills[0].signed_qty_delta, fills[0].price, fills[0].commission)
 
-    eng.submit(Order("o3", "XX", "buy", 2, submitted_at=3))
     fills2 = eng.execute(2, 110.0, 112.0)
     assert len(fills2) == 1 and fills2[0].price == 109.0 and fills2[0].commission == 1.5
     ref.apply(fills2[0].signed_qty_delta, fills2[0].price, fills2[0].commission)
@@ -143,6 +142,7 @@ def test_independent_reference_replay_commissions_slippage_reversal():
     assert eng.cash == 1009.5
     assert eng.fees == 2.5
 
+    eng.submit(Order("o3", "XX", "buy", 2, submitted_at=3))
     before = (len(eng.fills), eng.pos.quantity, eng.cash)
     with pytest.raises(ValueError):
         eng.execute(3, 105.0, 109.0)   # o3 cannot execute at its submission timestamp
