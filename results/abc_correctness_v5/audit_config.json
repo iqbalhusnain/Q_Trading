@@ -1,0 +1,34 @@
+{
+  "seed": 5,
+  "n_boot": 10000,
+  "n_perm": 10000,
+  "tolerance_pp": 1e-06,
+  "source": "results\\entry_sequence_v1\\matched_opportunities.csv",
+  "causal": {
+    "eligible": 387,
+    "excluded_warmup": 52,
+    "early_exit_prob": 0.3049095607235142,
+    "min_history": 50
+  },
+  "durations_actual": {
+    "2": 32,
+    "3": 21,
+    "4": 17,
+    "5": 21,
+    "6": 10,
+    "7": 8,
+    "8": 4,
+    "9": 8,
+    "10": 8,
+    "11": 7,
+    "12": 4,
+    "13": 6,
+    "14": 3,
+    "15": 1,
+    "16": 4,
+    "17": 5,
+    "18": 2,
+    "19": 2,
+    "20": 276
+  }
+}
