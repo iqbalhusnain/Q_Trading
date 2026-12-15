@@ -36,7 +36,7 @@ def main():
     args = Namespace(window=8, pivot="degree", k=10, gamma=0.02, lookahead=6,
                      n_train=504, n_valid=60, n_test=60, max_windows=None)
     extra = pivot_args(args.pivot, args)
-    windows = pd.read_csv(RESULTS_DIR / "tp_svr_corrected_D1_windows.csv")
+    windows = pd.read_csv(RESULTS_DIR / "tp_svr_corrected_v2_D1_windows.csv")
     rows = []
     for symbol in SYMBOLS:
         o, c, s = load_symbol(symbol, "D1")

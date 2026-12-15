@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
+from scipy.stats import combine_pvalues, spearmanr
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.multitest import multipletests
 
@@ -107,10 +107,11 @@ def load_all():
     data = {}
     for symbol in SYMBOLS:
         o, c, s = load_symbol(symbol, "D1")
-        dates = pd.read_csv(DATA_DIR / f"{symbol}_D1.csv", usecols=["datetime"],
-                            parse_dates=["datetime"])["datetime"]
+        raw = pd.read_csv(DATA_DIR / f"{symbol}_D1.csv", usecols=["datetime", "high", "low"],
+                          parse_dates=["datetime"])
         data[symbol] = {"open": o, "close": c, "spread": s, "z": zscore(c),
-                        "dates": dates,
+                        "dates": raw["datetime"], "high": raw["high"].to_numpy(float),
+                        "low": raw["low"].to_numpy(float),
                         "er": efficiency_ratio(c),
                         "vol": pd.Series(np.diff(c, prepend=c[0]) / c).rolling(63).std().to_numpy(),
                         "regime": tp_regime(c)}
@@ -145,6 +146,56 @@ def hac_p(x, y, maxlags):
 # Phase 3: ICs, conditional returns, excursions
 # ---------------------------------------------------------------------------
 
+def calendar_bootstrap_ic(data, horizon, block=250, n_boot=500, seed=SEED):
+    """Synchronized calendar-time block bootstrap of the mean rank IC.
+
+    Blocks are consecutive calendar spans shared by all instruments (so
+    cross-instrument dependence is preserved). Per instrument and block the
+    sufficient statistics of the rank correlation are precomputed, so each
+    replicate is exact Pearson-on-ranks for the resampled rows.
+    """
+    stats = {}
+    for sym, d in data.items():
+        fwd = forward_return(d["open"], d["close"], horizon)
+        mask = np.isfinite(d["z"]) & np.isfinite(fwd)
+        if mask.sum() < 500:
+            continue
+        stats[sym] = (d["dates"].to_numpy()[mask],
+                      pd.Series(d["z"][mask]).rank().to_numpy(),
+                      pd.Series(fwd[mask]).rank().to_numpy())
+    if len(stats) < 5:
+        return np.nan, np.nan, np.nan
+    union = np.unique(np.concatenate([v[0] for v in stats.values()]))
+    n_blocks = len(union) // block + 1
+    prepared = {}
+    for sym, (dates, x, y) in stats.items():
+        bid = (np.searchsorted(union, dates) // block).astype(int)
+        prepared[sym] = tuple(np.bincount(bid, weights=w, minlength=n_blocks)
+                              for w in (np.ones_like(x), x, y, x * x, y * y, x * y))
+    rng = np.random.default_rng(seed)
+    means = []
+    for _ in range(n_boot):
+        counts = np.bincount(rng.integers(0, n_blocks, n_blocks), minlength=n_blocks)
+        ics = []
+        for (nb, sx, sy, sxx, syy, sxy) in prepared.values():
+            nn = nb @ counts
+            if nn < 100:
+                continue
+            mx, my = (sx @ counts) / nn, (sy @ counts) / nn
+            vx = (sxx @ counts) / nn - mx * mx
+            vy = (syy @ counts) / nn - my * my
+            cxy = (sxy @ counts) / nn - mx * my
+            if vx > 0 and vy > 0:
+                ics.append(cxy / math.sqrt(vx * vy))
+        if ics:
+            means.append(np.mean(ics))
+    means = np.asarray(means)
+    if len(means) < 50:
+        return np.nan, np.nan, np.nan
+    p = 2 * min((means <= 0).mean(), (means >= 0).mean())
+    return float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975)), float(p)
+
+
 def ic_analysis(data):
     rows = []
     for symbol, d in data.items():
@@ -164,10 +215,25 @@ def ic_analysis(data):
               .agg(mean_ic=("ic_spearman", "mean"), median_ic=("ic_spearman", "median"),
                    mean_pearson=("ic_pearson", "mean"), mean_hac_t=("hac_t", "mean"),
                    symbols=("symbol", "nunique")).reset_index())
-    ci = [bootstrap_mean_ci(ic.loc[ic["horizon"] == h, "ic_spearman"]) for h in summ["horizon"]]
-    summ["ci_low"] = [c[0] for c in ci]
-    summ["ci_high"] = [c[1] for c in ci]
-    summ["q_value"] = multipletests(summ["mean_ic"].abs(), method="fdr_bh")[1]
+    # aggregate test: Fisher-combine the per-instrument HAC p-values, then BH.
+    # (Per-instrument HAC results stay in the ic table for separate reporting.)
+    p_comb = []
+    for h in summ["horizon"]:
+        ps = ic.loc[ic["horizon"] == h, "p_hac"].to_numpy()
+        ps = ps[np.isfinite(ps)]
+        p_comb.append(combine_pvalues(ps, method="fisher")[1] if len(ps) >= 5 else np.nan)
+    summ["p_value"] = p_comb
+    q = np.full(len(summ), np.nan)
+    ok = np.isfinite(summ["p_value"])
+    if ok.any():
+        q[ok] = multipletests(summ.loc[ok, "p_value"], method="fdr_bh")[1]
+    summ["q_value"] = q
+    # synchronized calendar-time block bootstrap, with block-length sensitivity
+    boots = {b: [calendar_bootstrap_ic(data, h, block=b) for h in summ["horizon"]]
+             for b in (125, 250, 500)}
+    summ["ci_low"], summ["ci_high"], summ["p_boot"] = (list(v) for v in zip(*boots[250]))
+    summ["p_boot_125"] = [v[2] for v in boots[125]]
+    summ["p_boot_500"] = [v[2] for v in boots[500]]
     return ic, summ
 
 
@@ -215,41 +281,62 @@ def deciles(data):
 
 
 def excursions(data, cap=MAX_HOLD):
-    """MAE/MFE, time to revert and never-revert share for z crossings of +-2."""
+    """MAE/MFE, time to revert and never-revert share for z crossings of +-2.
+
+    Entry at the next executable open, intrabar highs/lows, exactly ``cap``
+    future bars, and right-censored observations reported separately. Returns
+    are gross; the net column subtracts one spread (one round trip).
+    """
     rows = []
     for symbol, d in data.items():
-        z, c = d["z"], d["close"]
-        n = len(c)
+        z, o, hi, lo, sp = d["z"], d["open"], d["high"], d["low"], d["spread"]
+        n = len(z)
         for i in range(1, n - 1):
             if not (np.isfinite(z[i - 1]) and np.isfinite(z[i])):
                 continue
             if z[i - 1] > -ENTRY_Z >= z[i]:
-                direction = 1     # long entry
+                direction = 1     # long entry at the next open
             elif z[i - 1] < ENTRY_Z <= z[i]:
-                direction = -1    # short entry
+                direction = -1    # short entry at the next open
             else:
                 continue
-            entry = c[i]
-            end = min(i + cap, n)
-            path = c[i:end] / entry - 1
-            if len(path) == 0:
+            entry = o[i + 1]
+            end = i + 1 + cap        # exactly cap future bars: i+1 .. i+cap
+            if end > n or entry <= 0:
+                censored = True
+                end = n
+            else:
+                censored = False
+            bars_hi, bars_lo = hi[i + 1:end], lo[i + 1:end]
+            if len(bars_hi) == 0:
                 continue
-            mfe = float(path.max()) if direction == 1 else float(-path.min())
-            mae = float(path.min()) if direction == 1 else float(-path.max())
-            seg_z = z[i:end]
+            if direction == 1:
+                mae = float(bars_lo.min() / entry - 1)
+                mfe = float(bars_hi.max() / entry - 1)
+            else:
+                mae = float(-(bars_hi.max() / entry - 1))
+                mfe = float(-(bars_lo.min() / entry - 1))
+            seg_z = z[i + 1:end]
             hit = np.flatnonzero(seg_z >= 0) if direction == 1 else np.flatnonzero(seg_z <= 0)
+            ret_gross = (o[end] if end < n else d["close"][end - 1]) / entry - 1
+            ret_gross *= direction
+            net_cost = sp[i + 1] / entry
             rows.append({"symbol": symbol, "direction": "long" if direction == 1 else "short",
+                         "bars": len(bars_hi), "censored": censored,
                          "mae_pct": mae * 100, "mfe_pct": mfe * 100,
                          "bars_to_revert": int(hit[0]) if len(hit) else np.nan,
                          "reverted": bool(len(hit)),
-                         "ret_cap_pct": path[-1] * 100})
+                         "ret_gross_pct": ret_gross * 100,
+                         "ret_net_pct": (ret_gross - net_cost) * 100})
     ex = pd.DataFrame(rows)
     summ = (ex.groupby("direction")
-              .agg(entries=("symbol", "count"), mae_pct=("mae_pct", "mean"),
-                   mfe_pct=("mfe_pct", "mean"),
+              .agg(entries=("symbol", "count"),
+                   censored_pct=("censored", lambda s: s.mean() * 100),
+                   mae_pct=("mae_pct", "mean"), mfe_pct=("mfe_pct", "mean"),
                    median_bars_to_revert=("bars_to_revert", "median"),
                    never_reverted_pct=("reverted", lambda s: (1 - s.mean()) * 100),
-                   ret_at_cap_pct=("ret_cap_pct", "mean")).reset_index())
+                   ret_gross_pct=("ret_gross_pct", "mean"),
+                   ret_net_pct=("ret_net_pct", "mean")).reset_index())
     return ex, summ
 
 
@@ -321,6 +408,10 @@ def strategy_returns(o, c, s, z, side, exit_rule, cost_mult=1.0):
     pos = 0
     held = 0
     rets = np.zeros(n)
+    positions = np.zeros(n, dtype=int)
+    trades = []
+    trade_start = 1.0
+    equity = 1.0
     rel_spread = np.where(c > 0, s / c, 0.0) * cost_mult
     for i in range(1, n):
         sig = z[i - 1]
@@ -342,47 +433,82 @@ def strategy_returns(o, c, s, z, side, exit_rule, cost_mult=1.0):
                 }[exit_rule]
                 if exit_now:
                     want = 0
-        # position held over bar i: enter/exit at open i, mark at open i+1
-        cost = abs(want - pos) * rel_spread[i]
+        # Bid/ask execution (all quoted prices are bid, ask = bid + spread):
+        # sells execute at the bid (neutral frame), buys pay the spread once.
+        # A flat-price long or short round trip therefore loses exactly one spread.
+        cost = max(want - pos, 0) * rel_spread[i]
         nxt = o[i + 1] if i + 1 < n else c[i]
         rets[i] = want * (nxt / o[i] - 1) - cost
         if want != pos:
+            if pos != 0:
+                trades.append(equity / trade_start - 1)
+                trade_start = equity
             held = 0
         pos = want
-    return rets, pos
+        equity *= 1 + rets[i]
+        positions[i] = pos
+        if equity <= 0:  # bankrupt: stop trading
+            break
+    return rets, positions, trades
 
 
-def portfolio_metrics(rets, annual=TRADING_DAYS):
+def portfolio_metrics(rets, positions=None, trades=None, annual=TRADING_DAYS):
     rets = np.asarray(rets, float)
     eq = np.cumprod(1 + rets)
     years = len(rets) / annual
     cagr = eq[-1] ** (1 / years) - 1 if years > 0 and eq[-1] > 0 else np.nan
     vol = rets.std(ddof=1) * math.sqrt(annual)
     sharpe = rets.mean() / rets.std(ddof=1) * math.sqrt(annual) if rets.std(ddof=1) > 0 else np.nan
-    downside = rets[rets < 0].std(ddof=1) if (rets < 0).sum() > 2 else np.nan
-    sortino = rets.mean() / downside * math.sqrt(annual) if downside and downside > 0 else np.nan
+    # downside deviation against a 0 target over *all* observations
+    downside = math.sqrt(np.mean(np.minimum(rets, 0.0) ** 2))
+    sortino = rets.mean() / downside * math.sqrt(annual) if downside > 0 else np.nan
     dd = eq / np.maximum.accumulate(eq) - 1
     mdd = dd.min()
+    # drawdown duration: longest run below the previous peak
+    under = dd < 0
+    longest = cur = 0
+    for u in under:
+        cur = cur + 1 if u else 0
+        longest = max(longest, cur)
     calmar = cagr / abs(mdd) if mdd < 0 else np.nan
     gains, losses = rets[rets > 0].sum(), -rets[rets < 0].sum()
     pf = gains / losses if losses > 0 else np.nan
-    return {"cagr_pct": cagr * 100, "vol_pct": vol * 100, "sharpe": sharpe,
-            "sortino": sortino, "mdd_pct": mdd * 100, "calmar": calmar,
-            "profit_factor": pf, "expectancy_pct": rets.mean() * 100}
+    out = {"cagr_pct": cagr * 100, "vol_pct": vol * 100, "sharpe": sharpe,
+           "sortino": sortino, "mdd_pct": mdd * 100, "dd_duration_bars": longest,
+           "calmar": calmar, "profit_factor": pf, "daily_expectancy_pct": rets.mean() * 100}
+    if positions is not None:
+        pos = np.asarray(positions, float)
+        out["exposure_pct"] = float(np.mean(pos != 0) * 100)
+        out["turnover_per_year"] = float(np.mean(np.abs(np.diff(np.r_[0, pos]))) * annual)
+    if trades is not None and len(trades):
+        tr = np.asarray(trades, float)
+        out["trade_expectancy_pct"] = tr.mean() * 100
+        out["win_rate_pct"] = float((tr > 0).mean() * 100)
+        out["avg_win_pct"] = float(tr[tr > 0].mean() * 100) if (tr > 0).any() else np.nan
+        out["avg_loss_pct"] = float(tr[tr < 0].mean() * 100) if (tr < 0).any() else np.nan
+        out["trade_count"] = len(tr)
+    return out
+
+
+def vt_weights(mat, target=0.10, window=60, cap=3.0):
+    """Volatility-target weights using lagged volatility estimates only.
+
+    The volatility of bar t is estimated from returns up to t-1 (shift(1)), so
+    the weight applied at t cannot use the return it is applied to.
+    """
+    vol = mat.rolling(window, min_periods=window // 2).std().shift(1)
+    return (target / math.sqrt(TRADING_DAYS) / vol).clip(upper=cap)
 
 
 def run_strategies(data):
     rows = []
-    curves = {}
     for symbol, d in data.items():
         for side in ("long-short", "long-only", "short-only"):
             for exit_rule in ("zero", "half", "hold10", "hold20", "max40"):
-                rets, last = strategy_returns(d["open"], d["close"], d["spread"], d["z"],
-                                              side, exit_rule)
-                m = portfolio_metrics(rets)
+                rets, positions, trades = strategy_returns(d["open"], d["close"],
+                                                           d["spread"], d["z"], side, exit_rule)
                 rows.append({"symbol": symbol, "side": side, "exit": exit_rule,
-                             "turnover_pct": float((np.abs(np.diff(np.r_[0, rets != 0])) > 0).mean() * 100),
-                             **m})
+                             **portfolio_metrics(rets, positions, trades)})
     per = pd.DataFrame(rows)
     summ = (per.groupby(["side", "exit"])
               .agg(sharpe=("sharpe", "mean"), ret_cagr=("cagr_pct", "mean"),
@@ -396,21 +522,23 @@ def run_portfolios(data):
     for side in ("long-short", "long-only", "short-only"):
         for exit_rule in ("zero", "half"):
             per_sym = {}
+            positions, trades_all = [], []
             for symbol, d in data.items():
-                rets, _ = strategy_returns(d["open"], d["close"], d["spread"], d["z"],
-                                           side, exit_rule)
+                rets, pos, trades = strategy_returns(d["open"], d["close"], d["spread"],
+                                                     d["z"], side, exit_rule)
                 per_sym[symbol] = pd.Series(rets, index=d["dates"])
+                positions.append(pos)
+                trades_all.extend(trades)
             mat = pd.DataFrame(per_sym).fillna(0.0)  # calendar-time aligned
-            # equal weight
+            exposure = float(np.mean([np.mean(p != 0) for p in positions]) * 100)
             eq_w = mat.mean(axis=1)
             rows.append({"portfolio": "equal_weight", "side": side, "exit": exit_rule,
-                         **portfolio_metrics(eq_w.to_numpy()), "exposure_pct": float((mat != 0).mean().mean() * 100)})
-            # volatility targeted: weight each symbol by target/realized (causal, 60d)
-            vol = mat.rolling(60, min_periods=30).std()
-            scale = (0.10 / math.sqrt(TRADING_DAYS) / vol).clip(upper=3.0)
-            vt = (mat * scale).mean(axis=1).fillna(0.0)
+                         **portfolio_metrics(eq_w.to_numpy(), trades=trades_all),
+                         "exposure_pct": exposure, "cash_pct": 100 - exposure})
+            vt = (mat * vt_weights(mat)).mean(axis=1).fillna(0.0)
             rows.append({"portfolio": "vol_targeted", "side": side, "exit": exit_rule,
-                         **portfolio_metrics(vt.to_numpy()), "exposure_pct": float((mat != 0).mean().mean() * 100)})
+                         **portfolio_metrics(vt.to_numpy(), trades=trades_all),
+                         "exposure_pct": exposure, "cash_pct": 100 - exposure})
     return pd.DataFrame(rows)
 
 

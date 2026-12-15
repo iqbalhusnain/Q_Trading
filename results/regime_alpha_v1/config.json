@@ -1,0 +1,21 @@
+{
+  "z_window": 96,
+  "er_window": 96,
+  "vol_window": 63,
+  "pct_window": 2000,
+  "pct_min": 500,
+  "entry_z": 2.0,
+  "primary_h": 20,
+  "horizons": [
+    1,
+    3,
+    5,
+    10,
+    15,
+    20,
+    30,
+    40
+  ],
+  "hold_bars": 20,
+  "tp_k": 12
+}

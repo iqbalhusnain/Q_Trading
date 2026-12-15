@@ -436,12 +436,35 @@ range-minimum queries, baseline date alignment); three more were found and fixed
 new analysis code.
 
 Findings: the 96-bar z-score has a small but consistent negative IC against executable
-forward returns at every horizon from 1 to 40 bars (mean -0.005 to -0.038, BH q <= 0.038,
-bootstrap CIs excluding zero), strongest in trending/volatile regimes (-0.065/-0.073).
+forward returns at every horizon from 1 to 40 bars (mean -0.005 to -0.038; the BH q
+values quoted here used an invalid |IC|-as-p-value correction - valid aggregate tests in
+section 15), strongest in trending/volatile regimes (-0.065/-0.073).
 ~60 % of +-2 z extremes never revert within 40 bars; excursions are symmetric
 (MAE -2.7 %, MFE +2.6 %). The best portfolio (equal-weight long-only, exit at z >= 0)
 reaches Sharpe +0.04 with a -14 % drawdown, falling to +0.02 at twice the spread, and
 the IC flips sign before 1999. Statistically detectable reversal, no economic edge.
+
+## 15. Regime-dependent mean reversion vs momentum
+
+Protocol frozen before the experiments: RESEARCH_PROTOCOL_REGIME.md. Findings:
+RESEARCH_REGIME_ALPHA.md. Bug fixes this round: BUG_FIX_REPORT.md. Results:
+results/regime_alpha_v1/.
+
+- Valid aggregate tests replace the invalid |IC|-as-p correction of section 14:
+  Fisher-combined per-instrument HAC p-values, BH, and a synchronized
+  calendar-time block bootstrap (125/250/500-bar sensitivity). With valid tests the
+  20-bar reversal IC no longer has a bootstrap CI excluding zero (p_boot 0.052);
+  horizons 10/15/30/40 survive at q <= 0.04.
+- Regime matrix at 20 bars (ER tercile x vol tercile): strong trend x high vol
+  IC -0.148 (q = 0.000), strong x medium -0.091 (q = 0.009), medium x medium -0.042
+  (q = 0.096); weak-trend cells are flat or positive. The reversal relation is
+  regime-dependent and concentrated in strong-trend, high-volatility conditions.
+- Controlled families on identical +-2 crossing events (fixed 20-bar hold, net of
+  spread): none is significant after BH (all q ~ 0.99). Mean-reversion families show
+  positive medians and win rates above 50 % but negative means (tail losses);
+  momentum families are flat to negative. The best mean net return is +0.004 %.
+- Deferred, with the protocol frozen: walk-forward adaptive switching, portfolio
+  construction, DSR/PSR robustness and the EURUSD momentum case study.
 
 ## Reproduction
 
