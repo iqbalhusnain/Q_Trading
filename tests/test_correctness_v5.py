@@ -164,6 +164,59 @@ def test_zero_variance_bootstrap():
     assert s["ci_low"] == 0.0 and s["ci_high"] == 0.0
 
 
+# --- bankruptcy accounting ----------------------------------------------------
+
+def test_bankruptcy_no_artificial_recovery():
+    """After insolvency the equity must stay at its terminal mark, never recover."""
+    from mr_alpha import strategy_returns
+    n = 60
+    o = np.concatenate([np.full(20, 100.0), np.linspace(100, 260, 40)])
+    z = np.zeros(n)
+    z[9] = z[10] = 2.5  # short signal against a rising price
+    rets, pos, trades = strategy_returns(o, o.copy(), np.full(n, 0.1), z,
+                                         "short-only", "max40")
+    eq = np.cumprod(1 + rets)
+    fail = np.flatnonzero(eq <= 0)
+    assert len(fail) > 0, "the short should exhaust the account"
+    i = fail[0]
+    assert np.allclose(eq[i:], eq[i]), "artificial equity recovery after bankruptcy"
+    assert (pos[i:] == 0).all(), "position reopened after bankruptcy"
+    assert len(trades) >= 1, "terminal loss must be booked as a trade"
+
+
+def test_bankruptcy_on_final_bar():
+    from mr_alpha import strategy_returns
+    n = 30
+    o = np.concatenate([np.full(15, 100.0), np.linspace(100, 260, 15)])
+    z = np.zeros(n)
+    z[9] = z[10] = 2.5
+    rets, pos, trades = strategy_returns(o, o.copy(), np.full(n, 0.1), z,
+                                         "short-only", "max40")
+    assert np.all(np.isfinite(rets)) and np.isfinite(np.cumprod(1 + rets)).all()
+
+
+def test_legacy_recovery_fixture_detected():
+    """The old defect (unused curve elements left at 1.0) must be detectable."""
+    legacy = np.concatenate([np.linspace(1.0, 0.01, 10), np.ones(5)])
+    legacy_rets = np.diff(legacy) / legacy[:-1]
+    eq = np.cumprod(1 + np.r_[0.0, legacy_rets])
+    assert (legacy_rets > 1).any(), "the fixture should contain an absurd recovery"
+    assert not np.allclose(eq[10:], eq[9]), "the fixture should exhibit the recovery"
+
+
+def test_nonbankrupt_control_unchanged():
+    """A profitable long path must not be affected by the insolvency handling."""
+    from mr_alpha import strategy_returns
+    n = 60
+    o = np.linspace(100, 120, n)
+    z = np.zeros(n)
+    z[9] = z[10] = -2.5  # long signal in a rising market
+    rets, pos, trades = strategy_returns(o, o.copy(), np.full(n, 0.01), z,
+                                         "long-only", "max40")
+    assert (np.cumprod(1 + rets) > 0).all()
+    assert pos.max() == 1
+
+
 # --- tail metrics -------------------------------------------------------------
 
 def test_tail_metrics_small_sample():

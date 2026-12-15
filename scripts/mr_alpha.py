@@ -414,6 +414,7 @@ def strategy_returns(o, c, s, z, side, exit_rule, cost_mult=1.0):
     positions = np.zeros(n, dtype=int)
     spread = s * cost_mult
     held = 0
+    end, failed = n, False
     for i in range(1, n):
         sig = z[i - 1]
         action = None
@@ -439,11 +440,23 @@ def strategy_returns(o, c, s, z, side, exit_rule, cost_mult=1.0):
         positions[i] = acc.pos
         if acc.pos != 0 and held == 0:
             held = 0  # a new position starts counting on its next bar
-        if acc.wealth <= 0:  # bankrupt: stop trading
+        if curve[i] <= 0 or acc.wealth <= 0:
+            # Insolvency convention: the economic mark (possibly negative - no
+            # limited liability is assumed) is kept as the terminal equity for
+            # every remaining bar. No position can be opened afterwards and no
+            # return is compounded. This prevents the old artificial recovery
+            # where unused curve elements stayed at their 1.0 initialization.
+            failed, end = True, i + 1
             acc.wipe()
+            positions[i] = 0
             break
+    if failed:
+        curve[end:] = curve[end - 1]
     rets = np.zeros(n)
-    rets[1:] = np.diff(curve) / curve[:-1]
+    prev = curve[:-1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.diff(curve) / prev
+    rets[1:] = np.where(np.isfinite(r), r, 0.0)
     return rets, positions, acc.trades
 
 
