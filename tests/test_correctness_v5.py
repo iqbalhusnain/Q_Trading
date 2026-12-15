@@ -88,11 +88,22 @@ def test_permutation_bounds():
 
 
 def test_permutation_is_recipient_independent():
-    """Assignments must not depend on the recipient's repeat status."""
-    d = _durations()
-    perm = np.random.default_rng(3).permutation(d)
-    # moving a short duration to an opportunity with no repeat is allowed
-    assert ((perm < 20) & (np.arange(len(d)) >= 163)).any() or (perm < 20).sum() <= 163
+    """Production global permutation: non-triggered rows can receive early exits and
+    triggered rows can receive full holds - no recipient-specific restriction."""
+    from abc_closure import build_durations, permute_global
+    df = pd.DataFrame({"bar": np.arange(439), "repeat_bar": np.nan})
+    df.loc[:162, "repeat_bar"] = df.loc[:162, "bar"] + np.tile(np.arange(1, 20), 9)[:163]
+    durations = build_durations(df)
+    rng = np.random.default_rng(11)
+    seen_early_on_late, seen_full_on_early = False, False
+    for _ in range(200):
+        perm = permute_global(durations, rng)
+        assert sorted(perm) == sorted(durations)          # histogram preserved
+        assert (perm < 20).sum() == 163                    # early-exit count preserved
+        assert perm.sum() == durations.sum()               # position-bars preserved
+        seen_early_on_late |= bool((perm[163:] < 20).any())
+        seen_full_on_early |= bool((perm[:163] == 20).any())
+    assert seen_early_on_late and seen_full_on_early
 
 
 def test_seed_determinism():

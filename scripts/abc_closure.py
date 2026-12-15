@@ -79,24 +79,35 @@ def causal_history(df, data):
     entry, sched = np.array(entry), np.array(sched)
     assert (np.array(signal) < entry).all() and (entry < sched).all()
 
+    durations = build_durations(df)
     order = np.argsort(entry, kind="stable")
     resolved = []  # (scheduled exit, duration) of already resolved opportunities
-    elig, unresolved = [], []
+    elig = []
+    hist = np.zeros(len(df), int)          # per-opportunity arrays, indexed by ID
+    unres = np.zeros(len(df), int)
+    latest = np.full(len(df), np.datetime64("NaT"), dtype="datetime64[ns]")
     for pos in order:
-        prior = [d for (ex, d) in resolved if ex < entry[pos]]
-        n_unresolved = len(resolved) - len(prior)
-        elig.append((pos, np.asarray(prior)))
-        unresolved.append(n_unresolved)
-        resolved.append((sched[pos], int(build_durations(df)[pos])))
-    stamps = pd.DataFrame({"opportunity": range(len(df)),
+        prior_exits = [ex for (ex, _) in resolved if ex < entry[pos]]
+        hist[pos] = len(prior_exits)
+        unres[pos] = len(resolved) - len(prior_exits)
+        if prior_exits:
+            latest[pos] = max(prior_exits)
+        elig.append((pos, np.asarray([d for (ex, d) in resolved if ex < entry[pos]])))
+        resolved.append((sched[pos], int(durations[pos])))
+    stamps = pd.DataFrame({"opportunity": np.arange(len(df)),
                            "symbol": df["symbol"].to_numpy(),
                            "signal_bar": df["bar"].to_numpy(),
                            "signal_ts": signal, "entry_ts": entry, "scheduled_exit_ts": sched,
-                           "eligible_history": [len(v) for _, v in elig],
-                           "unresolved_excluded": unresolved,
-                           "latest_eligible_exit_ts": [max((ex for ex, _ in resolved
-                                                            if ex < entry[p]), default=pd.NaT)
-                                                       for p in order]})
+                           "eligible_history": hist,
+                           "unresolved_excluded": unres,
+                           "latest_eligible_exit_ts": pd.to_datetime(latest),
+                           "eligible": hist >= MIN_HISTORY})
+    # explicit ID-based invariants (no implicit alignment)
+    assert (pd.to_datetime(stamps["signal_ts"]) < pd.to_datetime(stamps["entry_ts"])).all()
+    assert (pd.to_datetime(stamps["entry_ts"]) < pd.to_datetime(stamps["scheduled_exit_ts"])).all()
+    ok = stamps["latest_eligible_exit_ts"].notna()
+    assert (stamps.loc[ok, "latest_eligible_exit_ts"]
+            < stamps.loc[ok, "entry_ts"]).all(), "latest eligible exit must precede entry"
     return elig, stamps
 
 
