@@ -157,14 +157,25 @@ def classify(events):
 
 
 def cluster_stats(events):
+    """Per-sequence-class statistics with valid null-centered bootstrap tests."""
+    from statsmodels.stats.multitest import multipletests
     rows = []
+    rng = np.random.default_rng(SEED)
     for key, g in events.groupby("seq"):
-        per_inst = g.groupby("symbol")["reversal_pct"].mean()
-        rng = np.random.default_rng(SEED)
-        boots = np.array([rng.choice(per_inst.to_numpy(), len(per_inst)).mean()
-                          for _ in range(1000)]) if len(per_inst) >= 6 else np.array([np.nan])
-        rev = g["reversal_pct"]
+        per_inst = g.groupby("symbol")["reversal_pct"].mean().dropna()
+        rev = g["reversal_pct"].dropna()
         wins, losses = rev[rev > 0], rev[rev < 0]
+        if len(per_inst) >= 6:
+            boots = np.array([rng.choice(per_inst.to_numpy(), len(per_inst)).mean()
+                              for _ in range(2000)])
+            # null-centered test: resample the *centered* instrument means
+            centered = per_inst.to_numpy() - per_inst.mean()
+            null = np.array([rng.choice(centered, len(centered)).mean()
+                             for _ in range(2000)])
+            p = (np.abs(null) >= abs(per_inst.mean())).mean()
+            ci = (np.quantile(boots, 0.025), np.quantile(boots, 0.975))
+        else:
+            p, ci = np.nan, (np.nan, np.nan)
         rows.append({
             "seq": int(key), "events": len(g), "instruments": g["symbol"].nunique(),
             "rev_mean_pct": rev.mean(), "rev_median_pct": rev.median(),
@@ -173,18 +184,17 @@ def cluster_stats(events):
             "avg_win_pct": wins.mean(), "avg_loss_pct": losses.mean(),
             "profit_factor": wins.sum() / -losses.sum() if losses.sum() < 0 else np.nan,
             "skew": skew(rev), "tail5_pct": rev.quantile(0.05),
-            "ci_low": np.nanquantile(boots, 0.025), "ci_high": np.nanquantile(boots, 0.975),
+            "ci_low": ci[0], "ci_high": ci[1], "p_value": p,
             "equal_instrument_mean_pct": per_inst.mean()})
     stats = pd.DataFrame(rows)
-    from statsmodels.stats.multitest import multipletests
-    p = 2 * np.minimum((stats["ci_low"] > 0).astype(float), (stats["ci_high"] < 0).astype(float))
-    p = p.replace(0, 1e-4)
-    stats["q_value"] = multipletests(p, method="fdr_bh")[1]
-    # formal first-vs-repeated difference, paired over instruments
+    valid = stats["p_value"].notna()
+    stats["q_value"] = np.nan
+    if valid.any():
+        stats.loc[valid, "q_value"] = multipletests(stats.loc[valid, "p_value"],
+                                                   method="fdr_bh")[1]
     first = events[events["seq"] == 1].groupby("symbol")["reversal_pct"].mean()
     rep = events[events["seq"] >= 2].groupby("symbol")["reversal_pct"].mean()
     diff = (first - rep).dropna()
-    rng = np.random.default_rng(SEED)
     boots = np.array([rng.choice(diff.to_numpy(), len(diff)).mean() for _ in range(2000)])
     diff_row = {"comparison": "first_minus_repeated", "instruments": len(diff),
                 "mean_diff_pct": diff.mean(), "ci_low": np.quantile(boots, 0.025),
@@ -227,39 +237,16 @@ def families(data, events, seed=SEED):
     c22 = regime(2, 2)
     record("C_first_rev_strong_high", c22, "reversal_pct")
     record("D_first_rev_strong_med", regime(2, 1), "reversal_pct")
+    # one common chronological lockout for the combined strong/medium+high set
     record("E_first_rev_strong_med_or_high",
-           pd.concat([c22, regime(2, 1)]), "reversal_pct")
+           select_nonoverlap(pd.concat([c22, regime(2, 1)]).sort_values(
+               ["symbol", "bar"])), "reversal_pct")
 
     rep_same = ev[(ev["seq"] >= 2) & (ev["same_dir"] == 1)]
     record("F_mom_repeated_same_dir", rep_same, "continuation_pct")
     record("G_mom_second_same_dir", rep_same[rep_same["seq"] == 2], "continuation_pct")
     record("H_mom_third_plus_same_dir", rep_same[rep_same["seq"] >= 3], "continuation_pct")
 
-    # I/J: first-entry reversal, early exit or flip at the next same-direction crossing
-    early, flip = [], []
-    for symbol, d in data.items():
-        g = ev[ev["symbol"] == symbol].sort_values("bar")
-        o, sp = d["open"], d["spread"]
-        for _, row in g[g["seq"] == 1].iterrows():
-            later = g[(g["bar"] > row["bar"]) & (g["bar"] <= row["bar"] + HOLD)]
-            same = later[np.sign(later["z"]) == np.sign(row["z"])]
-            exit_bar = int(same["bar"].iloc[0]) + 1 if len(same) else row["bar"] + 1 + HOLD
-            if exit_bar >= len(o):
-                continue
-            entry = o[row["bar"] + 1] + (sp[row["bar"] + 1] if row["extreme"] == "low" else 0.0)
-            exit_price = o[exit_bar] if row["extreme"] == "low" else o[exit_bar] + sp[exit_bar]
-            rev_ret = (exit_price / entry - 1) * (1 if row["extreme"] == "low" else -1) * 100
-            early.append({"symbol": symbol, "ret": rev_ret})
-            if len(same):
-                m_dir = np.sign(row["z"])          # momentum follows the extreme direction
-                m_entry_bar = int(same["bar"].iloc[0]) + 1
-                m_exit_bar = min(m_entry_bar + HOLD, len(o) - 1)
-                m_gross = o[m_exit_bar] / o[m_entry_bar] - 1
-                m_cost = sp[m_exit_bar] / o[m_exit_bar] if m_dir > 0 else sp[m_entry_bar] / o[m_entry_bar]
-                flip.append({"symbol": symbol,
-                             "ret": rev_ret + (m_dir * m_gross - m_cost) * 100})
-    record("I_first_rev_early_exit", pd.DataFrame(early), "ret")
-    record("J_first_rev_then_mom_flip", pd.DataFrame(flip), "ret")
     record("K_first_rev_cooldown", v2, "reversal_pct", note="same as A by construction")
 
     # L: randomized entries in the same regime cells, matched count and direction mix
@@ -307,6 +294,109 @@ def families(data, events, seed=SEED):
     return fam
 
 
+def momentum_populations(events):
+    """The four repeated-crossing populations of the independent review (gross)."""
+    ev = events.copy()
+    ev["sign"] = np.where(ev["extreme"] == "high", 1, -1)
+    ev["gross_cont"] = ev["sign"] * ev["gross_pct"]
+    sub = ev[(ev["er_t"] == 2) & (ev["vol_t"] == 2)]
+    no = select_nonoverlap(sub)
+
+    rep_all = []
+    for _, g in ev.groupby("symbol"):
+        hist = []
+        for idx, row in g.iterrows():
+            recent = [h for h in hist if row["bar"] - h["bar"] <= HOLD]
+            if recent and np.sign(recent[-1]["z"]) == np.sign(row["z"]):
+                rep_all.append(idx)
+            hist.append(row)
+    rep_all = ev.loc[rep_all]
+
+    blocked = sub.drop(no.index)
+    ov = []
+    for idx, row in blocked.iterrows():
+        prior = no[(no["symbol"] == row["symbol"]) & (no["bar"] < row["bar"])]
+        if len(prior) and prior.iloc[-1]["sign"] == row["sign"]:
+            ov.append(idx)
+    ov = blocked.loc[ov]
+
+    first = []
+    for _, row in no.iterrows():
+        later = sub[(sub["symbol"] == row["symbol"]) & (sub["bar"] > row["bar"])
+                    & (sub["bar"] < row["bar"] + HOLD) & (sub["sign"] == row["sign"])]
+        if len(later):
+            first.append(later.iloc[0].name)
+    first = ev.loc[first]
+    rest = rep_all.drop(ov.index, errors="ignore")  # documented decomposition: total - overlaps
+    rows = [{"population": name, "events": len(fr), "gross_momentum_pct": fr["gross_cont"].mean()}
+            for name, fr in [("all repeated same-dir", rep_all),
+                             ("strong/high overlapping", ov),
+                             ("first repeat per position", first),
+                             ("remaining (total minus overlaps)", rest)]]
+    return pd.DataFrame(rows), no
+
+
+def matched_opportunities(data, events):
+    """Framework 1: every accepted strong/high position drives all strategies A-E."""
+    positions = select_nonoverlap(events[(events["er_t"] == 2) & (events["vol_t"] == 2)])
+    rows = []
+    for _, row in positions.iterrows():
+        d = data[row["symbol"]]
+        o, sp = d["open"], d["spread"]
+        b = int(row["bar"])
+        entry_bar, exit_bar = b + 1, b + 1 + HOLD
+        if exit_bar >= len(o):
+            continue
+        sign = -1 if row["extreme"] == "low" else 1   # z extreme sign
+
+        def leg(start, end, direction):
+            if direction > 0:  # buy at ask, sell at bid
+                return o[end] / (o[start] + sp[start]) - 1
+            return (o[start] - (o[end] + sp[end])) / o[start]  # sell bid, cover ask
+
+        later = events[(events["symbol"] == row["symbol"]) & (events["bar"] > b)
+                       & (events["bar"] < b + HOLD)  # strictly before the scheduled exit
+                       & (events["er_t"] == 2) & (events["vol_t"] == 2)
+                       & (np.sign(events["z"]) == np.sign(row["z"]))]
+        rep_bar = int(later["bar"].min()) if len(later) else None
+        rev = -sign
+        r_hold = leg(entry_bar, exit_bar, rev)
+        if rep_bar is not None:
+            rep_exec = rep_bar + 1
+            r_exit = leg(entry_bar, rep_exec, rev)
+            r_mom = leg(rep_exec, exit_bar, sign)
+            r_flip = (1 + r_exit) * (1 + r_mom) - 1
+            r_half = 0.5 * (1 + r_exit) + 0.5 * (1 + r_hold) - 1
+        else:
+            r_exit, r_mom, r_flip, r_half = r_hold, 0.0, r_hold, r_hold
+        rows.append({"symbol": row["symbol"], "bar": b, "repeat_bar": rep_bar,
+                     "days_to_repeat": (rep_bar - b) if rep_bar is not None else np.nan,
+                     "A_hold_pct": r_hold * 100, "B_early_exit_pct": r_exit * 100,
+                     "C_flip_pct": r_flip * 100, "D_pure_mom_pct": r_mom * 100,
+                     "E_half_derisk_pct": r_half * 100})
+    out = pd.DataFrame(rows)
+    rng = np.random.default_rng(SEED)
+    comps = [("B-A", "B_early_exit_pct", "A_hold_pct"), ("C-A", "C_flip_pct", "A_hold_pct"),
+             ("C-B", "C_flip_pct", "B_early_exit_pct"), ("D-0", "D_pure_mom_pct", None),
+             ("E-A", "E_half_derisk_pct", "A_hold_pct")]
+    summ = []
+    for name, col, base in comps:
+        per = out.copy()
+        per["diff"] = per[col] - (per[base] if base else 0.0)
+        inst = per.groupby("symbol")["diff"].mean()
+        boots = np.array([rng.choice(inst.to_numpy(), len(inst)).mean() for _ in range(5000)])
+        p = 2 * min((boots <= 0).mean(), (boots >= 0).mean())
+        summ.append({"comparison": name, "opportunities": len(per),
+                     "mean_diff_pct": per["diff"].mean(),
+                     "ci_low": np.quantile(boots, 0.025),
+                     "ci_high": np.quantile(boots, 0.975), "p_boot": p,
+                     "instruments": len(inst)})
+    summ = pd.DataFrame(summ)
+    from statsmodels.stats.multitest import multipletests
+    summ["q_value"] = multipletests(summ["p_boot"], method="fdr_bh")[1]
+    return out, summ
+
+
 def main():
     data = load_all()
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -331,13 +421,17 @@ def main():
 
     stats, diff = cluster_stats(events)
     fam = families(data, events)
+    pops, _ = momentum_populations(events)
+    matched, paired = matched_opportunities(data, events)
 
     repro.to_csv(RESULTS / "reproduction.csv", index=False)
-    events.drop(columns=["signal_date", "entry_date", "exit_date"]).to_csv(
-        RESULTS / "events_corrected.csv", index=False)
+    events.to_csv(RESULTS / "events_corrected.csv", index=False)
     corrected.to_csv(RESULTS / "corrected_nonoverlap.csv", index=False)
     stats.to_csv(RESULTS / "sequence_stats.csv", index=False)
     fam.to_csv(RESULTS / "families.csv", index=False)
+    pops.to_csv(RESULTS / "momentum_populations.csv", index=False)
+    matched.to_csv(RESULTS / "matched_opportunities.csv", index=False)
+    paired.to_csv(RESULTS / "paired_differences.csv", index=False)
     (RESULTS / "config.json").write_text(json.dumps(
         {"hold": HOLD, "entry_z": ENTRY_Z, "seed": SEED}, indent=2))
 
@@ -350,6 +444,10 @@ def main():
     print(stats.round(3).to_string(index=False))
     print("\nfirst vs repeated difference:", {k: round(v, 4) if isinstance(v, float) else v
                                                for k, v in diff.items()})
+    print("\n=== momentum populations (gross) ===")
+    print(pops.round(3).to_string(index=False))
+    print("\n=== matched opportunities: paired differences (Framework 1) ===")
+    print(paired.round(3).to_string(index=False))
     print("\n=== controlled families ===")
     print(fam.round(3).to_string(index=False))
     print(f"\nsaved to {RESULTS}")

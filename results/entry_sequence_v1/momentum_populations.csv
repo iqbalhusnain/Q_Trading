@@ -1,0 +1,5 @@
+population,events,gross_momentum_pct
+all repeated same-dir,3931,0.03200592691433743
+strong/high overlapping,237,0.8734663119347887
+first repeat per position,163,0.946752438583778
+remaining (total minus overlaps),3694,-0.02198056773911329
