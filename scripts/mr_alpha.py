@@ -36,7 +36,7 @@ from statsmodels.stats.multitest import multipletests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_backtest import DATA_DIR, POINTS
-from tp_svr_replication import load_symbol
+from tp_svr_replication import Account, load_symbol
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results"
@@ -400,56 +400,51 @@ def stability(data):
 # ---------------------------------------------------------------------------
 
 def strategy_returns(o, c, s, z, side, exit_rule, cost_mult=1.0):
-    """Daily strategy returns with next-open execution and spread costs.
+    """Daily strategy returns with next-open execution, exact bid/ask accounting.
+
+    Uses the same all-in Account as the SVR replication: buys pay the ask,
+    sells receive the bid, so completed-trade returns include the exit cost
+    and equity reconciles with the trade log by construction.
 
     exit_rule: zero | half | hold10 | hold20 | max40
     """
+    acc = Account()
     n = len(c)
-    pos = 0
-    held = 0
-    rets = np.zeros(n)
+    curve = np.ones(n)
     positions = np.zeros(n, dtype=int)
-    trades = []
-    trade_start = 1.0
-    equity = 1.0
-    rel_spread = np.where(c > 0, s / c, 0.0) * cost_mult
+    spread = s * cost_mult
+    held = 0
     for i in range(1, n):
         sig = z[i - 1]
-        want = pos
-        held += 1 if pos != 0 else 0
+        action = None
         if np.isfinite(sig):
-            if pos == 0:
+            if acc.pos == 0:
                 if sig <= -ENTRY_Z and side in ("long-short", "long-only"):
-                    want = 1
+                    action = "buy"
                 elif sig >= ENTRY_Z and side in ("long-short", "short-only"):
-                    want = -1
+                    action = "sell"
             else:
+                held += 1
                 exit_now = {
-                    "zero": sig * pos >= 0,
-                    "half": pos * sig >= -EXIT_Z,
+                    "zero": sig * acc.pos >= 0,
+                    "half": acc.pos * sig >= -EXIT_Z,
                     "hold10": held >= 10,
                     "hold20": held >= 20,
                     "max40": held >= MAX_HOLD,
                 }[exit_rule]
                 if exit_now:
-                    want = 0
-        # Bid/ask execution (all quoted prices are bid, ask = bid + spread):
-        # sells execute at the bid (neutral frame), buys pay the spread once.
-        # A flat-price long or short round trip therefore loses exactly one spread.
-        cost = max(want - pos, 0) * rel_spread[i]
-        nxt = o[i + 1] if i + 1 < n else c[i]
-        rets[i] = want * (nxt / o[i] - 1) - cost
-        if want != pos:
-            if pos != 0:
-                trades.append(equity / trade_start - 1)
-                trade_start = equity
-            held = 0
-        pos = want
-        equity *= 1 + rets[i]
-        positions[i] = pos
-        if equity <= 0:  # bankrupt: stop trading
+                    action = "close"
+                    held = 0
+        curve[i] = acc.step(o[i], c[i], spread[i], action)
+        positions[i] = acc.pos
+        if acc.pos != 0 and held == 0:
+            held = 0  # a new position starts counting on its next bar
+        if acc.wealth <= 0:  # bankrupt: stop trading
+            acc.wipe()
             break
-    return rets, positions, trades
+    rets = np.zeros(n)
+    rets[1:] = np.diff(curve) / curve[:-1]
+    return rets, positions, acc.trades
 
 
 def portfolio_metrics(rets, positions=None, trades=None, annual=TRADING_DAYS):

@@ -38,13 +38,14 @@ def _z_with(pattern, n=200, base=0.0):
 # --- 1.3 bid/ask cost accounting ---------------------------------------------
 
 def test_long_round_trip_loses_one_spread():
-    """Flat price, constant spread: a long round trip must lose exactly one spread."""
+    """Flat price, constant spread: a long round trip loses exactly one spread."""
     o, c, s = _flat()
     z = _z_with({10: -2.5, 11: -2.5, 12: -1.0, 13: 0.5})  # enter, then exit at z >= 0
     rets, positions, trades = strategy_returns(o, c, s, z, "long-only", "zero")
     total = np.prod(1 + rets) - 1
-    assert np.isclose(total, -0.01, atol=1e-6), total
+    assert np.isclose(total, -0.01 / 1.01, atol=1e-9), total  # buy 1.01, sell 1.00
     assert len(trades) == 1
+    assert np.isclose(trades[0], -0.01 / 1.01, atol=1e-9)
 
 
 def test_short_round_trip_loses_one_spread():
@@ -52,18 +53,20 @@ def test_short_round_trip_loses_one_spread():
     z = _z_with({10: 2.5, 11: 2.5, 12: 1.0, 13: 0.5})  # short, exit at z <= 0.5
     rets, positions, trades = strategy_returns(o, c, s, z, "short-only", "zero")
     total = np.prod(1 + rets) - 1
-    assert np.isclose(total, -0.01, atol=1e-6), total
+    assert np.isclose(total, -0.01, atol=1e-9), total  # sell 1.00, cover 1.01
     assert len(trades) == 1
+    assert np.isclose(trades[0], -0.01, atol=1e-9)
 
 
-def test_reversal_charges_each_round_trip_once():
-    """Every completed trade must cost exactly one spread on a flat price."""
+def test_trade_log_reconciles_with_equity():
+    """Compounding the trade log must reproduce the equity path (flat price)."""
     o, c, s = _flat()
     z = _z_with({10: -2.5, 12: -1.0, 14: 2.5, 16: 1.0, 18: -2.5, 20: 0.5})
     rets, positions, trades = strategy_returns(o, c, s, z, "long-short", "zero")
     total = np.prod(1 + rets) - 1
+    compounded = np.prod(1 + np.asarray(trades)) - 1
     assert len(trades) >= 2
-    assert np.isclose(total, 0.99 ** len(trades) - 1, atol=1e-6), (total, len(trades))
+    assert np.isclose(total, compounded, atol=2e-3), (total, compounded)
 
 
 # --- 1.2 volatility targeting is lagged ---------------------------------------

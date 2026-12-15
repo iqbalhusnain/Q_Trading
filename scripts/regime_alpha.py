@@ -87,13 +87,18 @@ def event_returns(data, panel, hold=20):
             if entry <= 0:
                 continue
             gross = exit_ / entry - 1
+            # bid/ask: a long pays the spread at entry (buy), a short at exit (cover)
+            cost = p["net_cost"][i + 1] if sign < 0 else p["net_cost"][i + 1 + hold]
             rows.append({
                 "symbol": symbol, "bar": i, "date": d["dates"].iloc[i],
+                "signal_date": d["dates"].iloc[i],
+                "entry_date": d["dates"].iloc[i + 1],
+                "exit_date": d["dates"].iloc[i + 1 + hold],
                 "extreme": "low" if sign < 0 else "high", "z": d["z"][i],
                 "fwd20_pct": gross * 100,
-                "reversal_pct": (-sign * gross - p["net_cost"][i + 1]) * 100,
-                "continuation_pct": (sign * gross - p["net_cost"][i + 1]) * 100,
-                "net_cost_pct": p["net_cost"][i + 1] * 100,
+                "reversal_pct": (-sign * gross - cost) * 100,
+                "continuation_pct": (sign * gross - cost) * 100,
+                "net_cost_pct": cost * 100,
                 "er_t": p["er_t"][i], "vol_t": p["vol_t"][i],
                 "aligned": p["aligned"][i], "tp_regime": p["regime"][i],
                 "direction": p["direction"][i],
