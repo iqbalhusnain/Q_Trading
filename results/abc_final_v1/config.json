@@ -1,0 +1,7 @@
+{
+  "seed": 21,
+  "n_boot": 10000,
+  "source": "results\\entry_sequence_v1\\matched_opportunities.csv",
+  "opportunities": 439,
+  "triggered": 163
+}
