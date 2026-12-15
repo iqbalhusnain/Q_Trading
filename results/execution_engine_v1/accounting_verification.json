@@ -1,0 +1,12 @@
+{
+  "tolerance": 1e-09,
+  "sequences": 1000.0,
+  "fills": 60000.0,
+  "valuations": 60000.0,
+  "max_equity_error": 1.3096723705530167e-10,
+  "max_cash_identity_error": 1.3096723705530167e-10,
+  "max_realized_error": 0.0,
+  "max_qty_error": 0.0,
+  "max_fee_error": 0.0,
+  "failed_reconciliations": 0.0
+}

@@ -85,7 +85,7 @@ def run_backtest(df, target, units=100000.0, point=1e-5, initial_equity=10000.0,
                 trade = desired - pos
                 price = o[i] + s[i] if trade > 0 else o[i]
                 cash -= trade * price
-                costs += (max(trade, 0) if invest_all else abs(trade)) * s[i]
+                costs += max(trade, 0) * s[i]
                 pos = desired
                 trades += 1
         if pos != 0:
