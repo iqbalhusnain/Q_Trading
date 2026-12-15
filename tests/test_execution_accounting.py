@@ -129,11 +129,11 @@ def test_independent_reference_replay_commissions_slippage_reversal():
                           slippage_frac=0.5)
     ref = ReferenceAccount(1000.0)
     eng.submit(Order("o1", "XX", "buy", 2, submitted_at=0))
-    eng.submit(Order("o2", "XX", "sell", 3, submitted_at=1))
     fills = eng.execute(1, 100.0, 102.0)
     assert len(fills) == 1 and fills[0].price == 103.0 and fills[0].commission == 1.0
     ref.apply(fills[0].signed_qty_delta, fills[0].price, fills[0].commission)
 
+    eng.submit(Order("o2", "XX", "sell", 3, submitted_at=1))
     fills2 = eng.execute(2, 110.0, 112.0)
     assert len(fills2) == 1 and fills2[0].price == 109.0 and fills2[0].commission == 1.5
     ref.apply(fills2[0].signed_qty_delta, fills2[0].price, fills2[0].commission)
