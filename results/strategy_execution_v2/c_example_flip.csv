@@ -1,0 +1,5 @@
+symbol,parent,signal_bar,leg,fill_id,order_id,bar,date,side,qty,bid,ask,price,multiplier,fees,equity_after,reason,flip_decision_bar,post_close_equity,momentum_sizing_price,original_scheduled_exit_bar
+AUDCAD,2,1207,entry,F1,P2-E,1208,1997-12-11,buy,1.058985491898761,0.9423,0.9443,0.9443,1.0,0.0,0.9978820290162025,entry,,,,1228
+AUDCAD,2,1207,flip_close,F2,P2-X,1225,1998-01-05,sell,-1.058985491898761,0.908,0.91,0.908,1.0,0.0,0.961558826644075,flip_close,1224.0,0.961558826644075,,1228
+AUDCAD,2,1207,flip_open,F3,P2-M,1225,1998-01-05,sell,-1.058985491898761,0.908,0.91,0.908,1.0,0.0,0.9594408556602775,flip_open,1224.0,0.961558826644075,0.908,1228
+AUDCAD,2,1207,exit,F4,P2-L,1228,1998-01-08,buy,1.058985491898761,0.9216,0.9236,0.9236,1.0,0.0,0.9450386529704544,scheduled,1224.0,0.961558826644075,0.908,1228

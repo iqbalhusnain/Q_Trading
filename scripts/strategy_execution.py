@@ -393,6 +393,191 @@ def run_b_series(o, c, sp, dates, z, er_t, vol_t, symbol="XX"):
             pd.DataFrame(signals), pd.DataFrame(terminal))
 
 
+def run_c_series(o, c, sp, dates, z, er_t, vol_t, symbol="XX"):
+    """Strategy C through ExecutionEngine: flip to momentum, hold to scheduled exit.
+
+    Same entry/occupancy as A. The first subsequent same-direction strong/high
+    crossing at close r flips only if r+1 < scheduled exit: close the entire
+    reversal at open r+1, capture equity immediately after that fill, then open
+    the opposite momentum position at the same open (qty = equity / (M*P)).
+    Momentum holds until the original scheduled exit. Further repeats and all
+    crossings during momentum are ignored/recorded as blocked. No actionable
+    repeat => identical to A.
+    """
+    cross = crossings(z)
+    n = len(z)
+    stamp = (lambda k: dates.iloc[k]) if dates is not None else (lambda k: k)
+    fills, parents, signals, terminal = [], [], [], []
+    state, parent = 0, 0  # 0 flat, 1 reversal, 2 momentum
+    entry_bar = sched = rep = None
+    psign = 0
+    initial_side = None
+    eng = None
+
+    def log_signal(bar, sig, disposition, parent_id=None):
+        signals.append({"symbol": symbol, "signal_bar": bar,
+                        "signal_date": stamp(bar), "sign": sig, "z": z[bar],
+                        "er_t": er_t[bar], "vol_t": vol_t[bar],
+                        "regime_ok": bool(er_t[bar] == 2 and vol_t[bar] == 2),
+                        "disposition": disposition, "parent": parent_id})
+
+    def open_reversal(i, sig):
+        nonlocal parent, eng, state, entry_bar, sched, rep, psign, initial_side
+        parent += 1
+        eng = ExecutionEngine(initial_capital=1.0, max_leverage=1e9)
+        side0 = "long" if -sig > 0 else "short"
+        price = o[i] + sp[i] if side0 == "long" else o[i]
+        qty = 1.0 / price
+        eng.submit(Order(f"P{parent}-E", symbol, "buy" if side0 == "long" else "sell",
+                         qty, submitted_at=i - 1))
+        for f in eng.execute(i, o[i], o[i] + sp[i]):
+            fills.append({"symbol": symbol, "parent": parent, "signal_bar": i - 1,
+                          "leg": "entry", "fill_id": f.fill_id,
+                          "order_id": f.order_id, "bar": i, "date": stamp(i),
+                          "side": f.side, "qty": f.signed_qty_delta, "bid": f.bid,
+                          "ask": f.ask, "price": f.price, "fees": f.commission,
+                          "multiplier": 1.0, "cash_after": f.cash_after,
+                          "equity_after": f.equity_after, "reason": "entry",
+                          "flip_decision_bar": None, "post_close_equity": None,
+                          "momentum_sizing_price": None, "original_scheduled_exit_bar": i + HOLD})
+        state, entry_bar, sched, rep, psign, initial_side = 1, i, i + HOLD, None, sig, side0
+        return parent
+
+    def close_parent(i, reason, flip_bar=None, post_close_equity=None, momentum_price=None):
+        nonlocal state
+        side_now = "long" if eng.pos.quantity > 0 else "short"
+        tag = {"scheduled": "L", "terminal": "T"}[reason]
+        eng.submit(Order(f"P{parent}-{tag}", symbol,
+                         "sell" if side_now == "long" else "buy",
+                         abs(eng.pos.quantity), submitted_at=i - 1))
+        for f in eng.execute(i, o[i], o[i] + sp[i]):
+            fills.append({"symbol": symbol, "parent": parent,
+                          "signal_bar": entry_bar - 1, "leg": "exit",
+                          "fill_id": f.fill_id, "order_id": f.order_id,
+                          "bar": i, "date": stamp(i), "side": f.side,
+                          "qty": f.signed_qty_delta, "bid": f.bid, "ask": f.ask,
+                          "price": f.price, "fees": f.commission, "multiplier": 1.0,
+                          "cash_after": f.cash_after, "equity_after": f.equity_after,
+                          "reason": reason, "flip_decision_bar": flip_bar,
+                          "post_close_equity": post_close_equity,
+                          "momentum_sizing_price": momentum_price,
+                          "original_scheduled_exit_bar": sched})
+        row = {"symbol": symbol, "parent": parent,
+               "signal_bar": entry_bar - 1, "signal_date": stamp(entry_bar - 1),
+               "signal_z": z[entry_bar - 1], "initial_side": initial_side,
+               "side": initial_side, "entry_bar": entry_bar, "entry_date": stamp(entry_bar),
+               "scheduled_exit_bar": sched, "original_scheduled_exit_bar": sched,
+               "repeat_bar": rep,
+               "repeat_date": stamp(rep) if rep is not None else None,
+               "repeat_signal_id": f"{symbol}:{rep}" if rep is not None else None,
+               "flip_decision_bar": flip_bar, "flip_execution_bar": (flip_bar + 1) if flip_bar is not None else None,
+               "post_close_equity": post_close_equity, "momentum_sizing_price": momentum_price,
+               "exit_bar": i, "exit_date": stamp(i), "exit_reason": reason,
+               "flipped": bool(flip_bar is not None),
+               "return_pct": (eng.state().equity - 1.0) * 100, "starting_capital": 1.0}
+        parents.append(row)
+        if reason == "terminal":
+            terminal.append(row)
+        state = 0
+
+    def do_flip(i, flip_bar):
+        nonlocal state, rep
+        # close reversal first
+        side = "long" if eng.pos.quantity > 0 else "short"
+        close_side = "sell" if eng.pos.quantity > 0 else "buy"
+        eng.submit(Order(f"P{parent}-X", symbol, close_side, abs(eng.pos.quantity),
+                         submitted_at=i - 1))
+        close_fills = eng.execute(i, o[i], o[i] + sp[i])
+        post_close_equity = eng.state().equity
+        for f in close_fills:
+            fills.append({"symbol": symbol, "parent": parent,
+                          "signal_bar": entry_bar - 1, "leg": "flip_close",
+                          "fill_id": f.fill_id, "order_id": f.order_id,
+                          "bar": i, "date": stamp(i), "side": f.side,
+                          "qty": f.signed_qty_delta, "bid": f.bid, "ask": f.ask,
+                          "price": f.price, "fees": f.commission, "multiplier": 1.0,
+                          "cash_after": f.cash_after, "equity_after": f.equity_after,
+                          "reason": "flip_close", "flip_decision_bar": flip_bar,
+                          "post_close_equity": post_close_equity,
+                          "momentum_sizing_price": None,
+                          "original_scheduled_exit_bar": sched})
+        # open momentum at same open, sized from post-close equity
+        mom_side = "buy" if side == "short" else "sell"  # opposite of reversal
+        momentum_price = o[i] + sp[i] if mom_side == "buy" else o[i]
+        mom_qty = post_close_equity / momentum_price
+        eng.submit(Order(f"P{parent}-M", symbol, mom_side, mom_qty, submitted_at=i - 1))
+        for f in eng.execute(i, o[i], o[i] + sp[i]):
+            fills.append({"symbol": symbol, "parent": parent,
+                          "signal_bar": entry_bar - 1, "leg": "flip_open",
+                          "fill_id": f.fill_id, "order_id": f.order_id,
+                          "bar": i, "date": stamp(i), "side": f.side,
+                          "qty": f.signed_qty_delta, "bid": f.bid, "ask": f.ask,
+                          "price": f.price, "fees": f.commission, "multiplier": 1.0,
+                          "cash_after": f.cash_after, "equity_after": f.equity_after,
+                          "reason": "flip_open", "flip_decision_bar": flip_bar,
+                          "post_close_equity": post_close_equity,
+                          "momentum_sizing_price": momentum_price,
+                          "original_scheduled_exit_bar": sched})
+        rep = flip_bar
+        state = 2
+        return post_close_equity, momentum_price
+
+    for i in range(1, n):
+        if state in (1, 2) and i == sched:  # scheduled liquidation executes first
+            # need to capture flip info if flipped
+            flip_bar = rep if state == 2 else None
+            # for flipped parents, find post_close_equity/momentum_price from fills
+            pce = mpe = None
+            if flip_bar is not None:
+                pf = [x for x in fills if x["parent"] == parent and x["leg"] == "flip_close"]
+                mf = [x for x in fills if x["parent"] == parent and x["leg"] == "flip_open"]
+                if pf: pce = pf[-1]["post_close_equity"]
+                if mf: mpe = mf[-1]["momentum_sizing_price"]
+            close_parent(i, "scheduled", flip_bar=flip_bar, post_close_equity=pce, momentum_price=mpe)
+        sig = cross.get(i - 1)
+        if sig is None:
+            continue
+        if state == 2:
+            # in momentum: record crossings but never act
+            if sig == psign and er_t[i - 1] == 2 and vol_t[i - 1] == 2:
+                log_signal(i - 1, sig, "blocked_momentum_repeat", parent)
+            elif sig == psign:
+                log_signal(i - 1, sig, "blocked_momentum_regime", parent)
+            else:
+                log_signal(i - 1, sig, "blocked_momentum_opposite", parent)
+            continue
+        if state == 1:
+            if sig == psign and er_t[i - 1] == 2 and vol_t[i - 1] == 2 and i < sched:
+                # qualifying repeat: flip only if execution strictly before scheduled exit
+                log_signal(i - 1, sig, "flip", parent)
+                do_flip(i, i - 1)
+            elif sig == psign and er_t[i - 1] == 2 and vol_t[i - 1] == 2:
+                # b+20 case (i == sched): cannot flip expiring parent
+                log_signal(i - 1, sig, "blocked_expiring", parent)
+            elif sig == psign:
+                log_signal(i - 1, sig, "blocked_regime", parent)
+            else:
+                log_signal(i - 1, sig, "blocked_opposite", parent)
+            continue
+        # state == 0
+        if er_t[i - 1] == 2 and vol_t[i - 1] == 2:
+            pid = open_reversal(i, sig)
+            log_signal(i - 1, sig, "entered", pid)
+        else:
+            log_signal(i - 1, sig, "skipped_regime")
+    if state in (1, 2):
+        flip_bar = rep if state == 2 else None
+        pce = mpe = None
+        if flip_bar is not None:
+            pf = [x for x in fills if x["parent"] == parent and x["leg"] == "flip_close"]
+            mf = [x for x in fills if x["parent"] == parent and x["leg"] == "flip_open"]
+            if pf: pce = pf[-1]["post_close_equity"]
+            if mf: mpe = mf[-1]["momentum_sizing_price"]
+        close_parent(n - 1, "terminal", flip_bar=flip_bar, post_close_equity=pce, momentum_price=mpe)
+    return (pd.DataFrame(fills), pd.DataFrame(parents),
+            pd.DataFrame(signals), pd.DataFrame(terminal))
+
+
 def v1_selection_keys(events):
     """Independent V1 selection: strong/high crossings with the 20-bar lockout."""
     ev = events[(events["er_t"] == 2) & (events["vol_t"] == 2)].sort_values(["symbol", "bar"])
@@ -589,6 +774,85 @@ def f2b_engine(data):
     return parents, fills, signals
 
 
+def f2c_engine(data):
+    """Strategy C over the full history, engine-executed and exported."""
+    all_f, all_p, all_s, all_t = [], [], [], []
+    for symbol, d in data.items():
+        er_t = tercile(causal_percentile(d["er"]))
+        vol_t = tercile(causal_percentile(d["vol"]))
+        f, p, s, t = run_c_series(d["open"], d["close"], d["spread"], d["dates"],
+                                  d["z"], er_t, vol_t, symbol)
+        all_f.append(f); all_p.append(p); all_s.append(s); all_t.append(t)
+    fills = pd.concat(all_f, ignore_index=True)
+    parents = pd.concat(all_p, ignore_index=True)
+    signals = pd.concat(all_s, ignore_index=True)
+    v2 = ROOT / "results" / "strategy_execution_v2"
+    v2.mkdir(parents=True, exist_ok=True)
+    fills.to_csv(v2 / "c_fills.csv", index=False)
+    parents.to_csv(v2 / "c_parents.csv", index=False)
+    signals.to_csv(v2 / "c_signals.csv", index=False)
+    terminal = pd.concat(all_t, ignore_index=True)
+    terminal.reindex(columns=parents.columns).to_csv(v2 / "c_terminal.csv", index=False)
+
+    a_parents = pd.read_csv(v2 / "a_parents.csv")
+    # key comparison A vs C
+    a_keys = list(zip(a_parents.symbol, a_parents.signal_bar.astype(int)))
+    c_keys = list(zip(parents.symbol, parents.signal_bar.astype(int)))
+    print(f"\nFramework 2 C via engine: {len(parents)} parents, {len(fills)} fills")
+    print(f"  A keys {len(a_keys)} unique={len(set(a_keys))}  C keys {len(c_keys)} unique={len(set(c_keys))}")
+    print(f"  A-C key diffs: only_A={len(set(a_keys)-set(c_keys))} only_C={len(set(c_keys)-set(a_keys))}")
+    # merge for comparison
+    m = a_parents[["symbol","signal_bar","entry_bar","entry_date","side","scheduled_exit_bar","return_pct"]].rename(
+        columns={"return_pct":"a_return_pct","side":"a_side","entry_bar":"a_entry_bar","scheduled_exit_bar":"a_sched"})
+    m = m.merge(parents[["symbol","signal_bar","entry_bar","entry_date","initial_side","scheduled_exit_bar","return_pct","flipped",
+                         "repeat_bar","post_close_equity","momentum_sizing_price"]].rename(
+        columns={"return_pct":"c_return_pct","initial_side":"c_side","entry_bar":"c_entry_bar","scheduled_exit_bar":"c_sched"}),
+        on=["symbol","signal_bar"], how="outer", indicator=True)
+    print(f"  merge: {m['_merge'].value_counts().to_dict()}")
+    both = m[m._merge=="both"].copy()
+    both["c_minus_a"] = both.c_return_pct - both.a_return_pct
+    print(f"  entry bar match: {(both.a_entry_bar==both.c_entry_bar).all()}  initial side match: {(both.a_side==both.c_side).all()}  sched match: {(both.a_sched==both.c_sched).all()}")
+    flipped = parents[parents.flipped==True]
+    noflip = parents[parents.flipped==False]
+    r = parents["return_pct"].to_numpy()
+    tail = max(1, int(round(0.05 * len(r))))
+    print(f"  flipped {len(flipped)} noflip {len(noflip)}  fills expected {len(flipped)*4 + len(noflip)*2} actual {len(fills)}")
+    print(f"  mean {r.mean():+.6f}%  median {np.median(r):+.6f}%  worst {r.min():+.6f}%  worst5 {np.sort(r)[:tail].mean():+.6f}% (tail {tail})  win {(r>0).mean()*100:.3f}%  avg hold {(parents['exit_bar']-parents['entry_bar']).mean():.3f}")
+    print(f"  paired C-A all439 mean {both['c_minus_a'].mean():+.6f}%")
+    print(f"  paired C-A flipped mean {both.loc[both.flipped==True,'c_minus_a'].mean():+.6f}%  n={int((both.flipped==True).sum())}")
+    noflip_b = both[both.flipped==False]
+    print(f"  noflip C-A maxabs {noflip_b['c_minus_a'].abs().max():.3e}  n={len(noflip_b)}")
+
+    # incremental momentum P&L on flipped parents (relative to original parent capital)
+    if len(flipped) > 0:
+        # final equity minus equity immediately after closing reversal, relative to starting capital (1.0)
+        inc = []
+        for row in flipped.itertuples():
+            # post_close_equity is equity after reversal close at flip open
+            # final parent equity = 1 + return_pct/100
+            final_eq = 1.0 + row.return_pct/100.0
+            inc.append({"symbol": row.symbol, "signal_bar": row.signal_bar,
+                        "post_close_equity": row.post_close_equity,
+                        "final_equity": final_eq,
+                        "incremental_pnl_pct_of_parent_capital": (final_eq - row.post_close_equity) * 100.0,
+                        "momentum_leg_return_pct": (final_eq / row.post_close_equity - 1.0) * 100.0,
+                        "reversal_leg_contribution_pct": (row.post_close_equity - 1.0) * 100.0})
+        inc = pd.DataFrame(inc)
+        print(f"  incremental momentum P&L (final-post_close_equity)/starting_capital*100: mean {inc['incremental_pnl_pct_of_parent_capital'].mean():+.6f}%")
+        print(f"  standalone momentum-leg return mean {inc['momentum_leg_return_pct'].mean():+.6f}% (denom=post_close_equity)")
+        print(f"  reversal-leg contribution mean {inc['reversal_leg_contribution_pct'].mean():+.6f}%")
+        inc.to_csv(v2 / "c_flip_incremental.csv", index=False)
+
+    # one readable historical four-fill example
+    if len(flipped) > 0:
+        ex = flipped.iloc[0]
+        exf = fills[(fills.symbol==ex.symbol)&(fills.parent==ex.parent)]
+        cols = ["symbol","parent","signal_bar","leg","fill_id","order_id","bar","date","side","qty","bid","ask","price","multiplier","fees","equity_after","reason","flip_decision_bar","post_close_equity","momentum_sizing_price","original_scheduled_exit_bar"]
+        exf[cols].to_csv(v2 / "c_example_flip.csv", index=False)
+        print(f"  example flip: {ex.symbol} signal_bar={ex.signal_bar} repeat={ex.repeat_bar} return={ex.return_pct:+.6f}%")
+    return parents, fills, signals
+
+
 def trace_event(data, symbol, signal_bar):
     """Print the production path of one known event end to end."""
     d = data[symbol]
@@ -647,6 +911,7 @@ def main():
         print("\n  B timeline:")
         print(timeline[["event", "parent", "signal_bar", "bar", "side", "qty",
                         "price", "equity_after", "note"]].to_string(index=False))
+    f2c_engine(data)
     agg, cand, parents = f2_history(data)
     parents.to_csv(OUT / "framework2_parents.csv", index=False)
     cand.to_csv(OUT / "candidate_dispositions.csv", index=False)
