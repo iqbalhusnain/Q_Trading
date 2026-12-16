@@ -1,0 +1,95 @@
+{
+  "A": {
+    "cash_final": 105489.16743820845,
+    "realized_total": 5489.167438208321,
+    "fee_total": 0.0,
+    "final_equity": 105489.16743820845,
+    "positions_open": 0,
+    "max_abs_daily_equity_discrepancy": 2.9103830456733704e-11,
+    "max_abs_daily_equity_discrepancy_day": "1999-02-04",
+    "daily_cash_plus_unreal_mismatches": 0,
+    "max_daily_identity_err": 0.0,
+    "named": [
+      {
+        "symbol": "XAGUSD",
+        "signal_bar": 3680,
+        "net_usd": -1712.0929379269196,
+        "n_fills": 2
+      },
+      {
+        "symbol": "XAGUSD",
+        "signal_bar": 3651,
+        "net_usd": -842.257263010714,
+        "n_fills": 2
+      },
+      {
+        "symbol": "AUDJPY",
+        "signal_bar": 4453,
+        "net_usd": -886.155653364877,
+        "n_fills": 2
+      }
+    ]
+  },
+  "B": {
+    "cash_final": 106767.12053321938,
+    "realized_total": 6767.120533219365,
+    "fee_total": 0.0,
+    "final_equity": 106767.12053321938,
+    "positions_open": 0,
+    "max_abs_daily_equity_discrepancy": 2.9103830456733704e-11,
+    "max_abs_daily_equity_discrepancy_day": "2008-11-14",
+    "daily_cash_plus_unreal_mismatches": 0,
+    "max_daily_identity_err": 0.0,
+    "named": [
+      {
+        "symbol": "XAGUSD",
+        "signal_bar": 3680,
+        "net_usd": -71.43323809202838,
+        "n_fills": 2
+      },
+      {
+        "symbol": "XAGUSD",
+        "signal_bar": 3651,
+        "net_usd": -116.83932060428606,
+        "n_fills": 2
+      },
+      {
+        "symbol": "AUDJPY",
+        "signal_bar": 4453,
+        "net_usd": -93.360183015635,
+        "n_fills": 2
+      }
+    ]
+  },
+  "C": {
+    "cash_final": 112002.0651172637,
+    "realized_total": 12002.065117263772,
+    "fee_total": 0.0,
+    "final_equity": 112002.0651172637,
+    "positions_open": 0,
+    "max_abs_daily_equity_discrepancy": 7.275957614183426e-11,
+    "max_abs_daily_equity_discrepancy_day": "2007-10-08",
+    "daily_cash_plus_unreal_mismatches": 0,
+    "max_daily_identity_err": 0.0,
+    "named": [
+      {
+        "symbol": "XAGUSD",
+        "signal_bar": 3680,
+        "net_usd": 1546.3651116016758,
+        "n_fills": 4
+      },
+      {
+        "symbol": "XAGUSD",
+        "signal_bar": 3651,
+        "net_usd": 572.7337179695904,
+        "n_fills": 4
+      },
+      {
+        "symbol": "AUDJPY",
+        "signal_bar": 4453,
+        "net_usd": 679.0347110841353,
+        "n_fills": 4
+      }
+    ]
+  }
+}
