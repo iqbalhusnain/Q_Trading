@@ -1,0 +1,5 @@
+symbol,event,parent,signal_bar,bar,date,side,qty,price,equity_after,note
+AUDCAD,repeat_signal,2,1224,1224,1998-01-04,,,,,same-direction strong/high crossing consumed by parent 2
+AUDCAD,early_exit,2,1207,1225,1998-01-05,sell,-1.058985491898761,0.908,0.961558826644075,exit strictly before scheduled bar 1228
+AUDCAD,fresh_signal,3,1331,1331,1998-06-02,,,,,fresh crossing at the close after the early exit
+AUDCAD,reentry,3,1331,1332,1998-06-03,buy,1.124985937675779,0.8889,0.9977500281246484,no cooldown: entry at open 1332

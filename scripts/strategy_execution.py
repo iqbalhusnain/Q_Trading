@@ -286,6 +286,113 @@ def run_a_series(o, c, sp, dates, z, er_t, vol_t, symbol="XX"):
     return pd.DataFrame(fills), pd.DataFrame(parents)
 
 
+def run_b_series(o, c, sp, dates, z, er_t, vol_t, symbol="XX"):
+    """Strategy B through ExecutionEngine: early exit and immediate re-entry.
+
+    Same crossing convention, regime filter, execution prices and unit-capital
+    sizing as A. The first subsequent same-direction strong/high crossing
+    strictly before the scheduled exit closes the parent at the next open and
+    consumes that repeat signal. The position is flat from that open, so a
+    fresh crossing at the following close may enter at the open after it, with
+    no extra cooldown. At the b+20 boundary the scheduled exit executes first
+    and that crossing becomes a fresh parent at the same open.
+    """
+    cross = crossings(z)
+    n = len(z)
+    stamp = (lambda k: dates.iloc[k]) if dates is not None else (lambda k: k)
+    fills, parents, signals, terminal = [], [], [], []
+    state, parent = 0, 0
+    entry_bar = sched = rep = None
+    psign = 0
+    consumed = set()
+    eng = None
+
+    def log_signal(bar, sig, disposition, parent_id=None):
+        signals.append({"symbol": symbol, "signal_bar": bar,
+                        "signal_date": stamp(bar), "sign": sig, "z": z[bar],
+                        "er_t": er_t[bar], "vol_t": vol_t[bar],
+                        "regime_ok": bool(er_t[bar] == 2 and vol_t[bar] == 2),
+                        "disposition": disposition, "parent": parent_id})
+
+    def open_position(i, sig):
+        nonlocal parent, eng, state, entry_bar, sched, rep, psign
+        parent += 1
+        eng = ExecutionEngine(initial_capital=1.0, max_leverage=1e9)
+        price = o[i] + sp[i] if -sig > 0 else o[i]
+        eng.submit(Order(f"P{parent}-E", symbol, "buy" if -sig > 0 else "sell",
+                         1.0 / price, submitted_at=i - 1))
+        for f in eng.execute(i, o[i], o[i] + sp[i]):
+            fills.append({"symbol": symbol, "parent": parent, "signal_bar": i - 1,
+                          "leg": "entry", "fill_id": f.fill_id,
+                          "order_id": f.order_id, "bar": i, "date": stamp(i),
+                          "side": f.side, "qty": f.signed_qty_delta, "bid": f.bid,
+                          "ask": f.ask, "price": f.price, "fees": f.commission,
+                          "cash_after": f.cash_after, "equity_after": f.equity_after,
+                          "reason": "entry"})
+        state, entry_bar, sched, rep, psign = 1, i, i + HOLD, None, sig
+        return parent
+
+    def close_position(i, reason):
+        nonlocal state
+        side = "long" if eng.pos.quantity > 0 else "short"
+        tag = {"scheduled": "L", "early_exit": "X", "terminal": "T"}[reason]
+        eng.submit(Order(f"P{parent}-{tag}", symbol,
+                         "sell" if eng.pos.quantity > 0 else "buy",
+                         abs(eng.pos.quantity), submitted_at=i - 1))
+        for f in eng.execute(i, o[i], o[i] + sp[i]):
+            fills.append({"symbol": symbol, "parent": parent,
+                          "signal_bar": entry_bar - 1, "leg": "exit",
+                          "fill_id": f.fill_id, "order_id": f.order_id,
+                          "bar": i, "date": stamp(i), "side": f.side,
+                          "qty": f.signed_qty_delta, "bid": f.bid, "ask": f.ask,
+                          "price": f.price, "fees": f.commission,
+                          "cash_after": f.cash_after, "equity_after": f.equity_after,
+                          "reason": reason})
+        row = {"symbol": symbol, "parent": parent,
+               "signal_bar": entry_bar - 1, "signal_date": stamp(entry_bar - 1),
+               "signal_z": z[entry_bar - 1], "side": side,
+               "entry_bar": entry_bar, "entry_date": stamp(entry_bar),
+               "scheduled_exit_bar": sched,
+               "repeat_bar": rep,
+               "repeat_date": stamp(rep) if rep is not None else None,
+               "repeat_signal_id": f"{symbol}:{rep}" if rep is not None else None,
+               "exit_bar": i, "exit_date": stamp(i), "exit_reason": reason,
+               "return_pct": (eng.state().equity - 1.0) * 100}
+        parents.append(row)
+        if reason == "terminal":
+            terminal.append(row)
+        state = 0
+
+    for i in range(1, n):
+        if state == 1 and i == sched:  # scheduled liquidation executes first
+            close_position(i, "scheduled")
+        sig = cross.get(i - 1)
+        if sig is None:
+            continue
+        if state == 1:
+            if sig == psign and er_t[i - 1] == 2 and vol_t[i - 1] == 2:
+                consumed.add(i - 1)
+                rep = i - 1
+                log_signal(i - 1, sig, "repeat", parent)
+                close_position(i, "early_exit")
+            elif sig == psign:
+                log_signal(i - 1, sig, "blocked_regime", parent)
+            else:
+                log_signal(i - 1, sig, "blocked_opposite", parent)
+            continue
+        if (i - 1) in consumed:
+            log_signal(i - 1, sig, "consumed")
+        elif er_t[i - 1] == 2 and vol_t[i - 1] == 2:
+            pid = open_position(i, sig)
+            log_signal(i - 1, sig, "entered", pid)
+        else:
+            log_signal(i - 1, sig, "skipped_regime")
+    if state == 1:  # terminal liquidation at the last available bar
+        close_position(n - 1, "terminal")
+    return (pd.DataFrame(fills), pd.DataFrame(parents),
+            pd.DataFrame(signals), pd.DataFrame(terminal))
+
+
 def v1_selection_keys(events):
     """Independent V1 selection: strong/high crossings with the 20-bar lockout."""
     ev = events[(events["er_t"] == 2) & (events["vol_t"] == 2)].sort_values(["symbol", "bar"])
@@ -346,6 +453,142 @@ def f2a_engine(data):
     return parents
 
 
+def attribution_tables(a_parents, b_parents, b_signals=None):
+    """Union of A/B parent keys grouped into shared, B-only gained, A-only displaced."""
+    a = a_parents[["symbol", "signal_bar", "return_pct"]].rename(
+        columns={"return_pct": "a_return_pct"})
+    b = b_parents[["symbol", "signal_bar", "return_pct"]].rename(
+        columns={"return_pct": "b_return_pct"})
+    u = a.merge(b, on=["symbol", "signal_bar"], how="outer", indicator=True)
+    u["group"] = np.select(
+        [u["_merge"] == "both", u["_merge"] == "left_only", u["_merge"] == "right_only"],
+        ["shared", "displaced", "gained"], default="?")
+    u["b_minus_a_pct"] = u["b_return_pct"] - u["a_return_pct"]
+    u = u.drop(columns="_merge")
+    if b_signals is not None:
+        s = b_signals[["symbol", "signal_bar", "disposition"]].rename(
+            columns={"disposition": "b_signal_disposition"})
+        u = u.merge(s, on=["symbol", "signal_bar"], how="left")
+    u = u.sort_values(["group", "symbol", "signal_bar"])
+    rows = []
+    for group in ("shared", "gained", "displaced"):
+        g = u[u["group"] == group]
+        rows.append({"group": group, "count": len(g),
+                     "a_sum_pct": g["a_return_pct"].sum(min_count=1),
+                     "a_mean_pct": g["a_return_pct"].mean(),
+                     "b_sum_pct": g["b_return_pct"].sum(min_count=1),
+                     "b_mean_pct": g["b_return_pct"].mean(),
+                     "b_minus_a_mean_pct": g["b_minus_a_pct"].mean()})
+    return u, pd.DataFrame(rows)
+
+
+def build_timeline(parents, signals, fills):
+    """First actual early exit followed by a fresh entry, as an event ledger."""
+    for row in parents[parents.exit_reason == "early_exit"].sort_values(
+            ["symbol", "exit_bar"]).itertuples():
+        later = parents[(parents.symbol == row.symbol)
+                        & (parents.entry_bar > row.exit_bar)].sort_values("entry_bar")
+        if later.empty:
+            continue
+        nxt = later.iloc[0]
+        ef = fills[(fills.symbol == row.symbol) & (fills.parent == row.parent)
+                   & (fills.leg == "exit")].iloc[0]
+        nf = fills[(fills.symbol == nxt.symbol) & (fills.parent == nxt.parent)
+                   & (fills.leg == "entry")].iloc[0]
+        rs = signals[(signals.symbol == row.symbol)
+                     & (signals.signal_bar == row.repeat_bar)].iloc[0]
+        fs = signals[(signals.symbol == nxt.symbol)
+                     & (signals.signal_bar == nxt.signal_bar)].iloc[0]
+        return pd.DataFrame([
+            {"symbol": row.symbol, "event": "repeat_signal", "parent": row.parent,
+             "signal_bar": rs.signal_bar, "bar": rs.signal_bar, "date": rs.signal_date,
+             "side": None, "qty": None, "price": None, "equity_after": None,
+             "note": f"same-direction strong/high crossing consumed by parent {row.parent}"},
+            {"symbol": row.symbol, "event": "early_exit", "parent": row.parent,
+             "signal_bar": row.signal_bar, "bar": ef.bar, "date": ef.date,
+             "side": ef.side, "qty": ef.qty, "price": ef.price,
+             "equity_after": ef.equity_after,
+             "note": f"exit strictly before scheduled bar {row.scheduled_exit_bar}"},
+            {"symbol": nxt.symbol, "event": "fresh_signal", "parent": nxt.parent,
+             "signal_bar": fs.signal_bar, "bar": fs.signal_bar, "date": fs.signal_date,
+             "side": None, "qty": None, "price": None, "equity_after": None,
+             "note": f"fresh crossing at the close after the early exit"},
+            {"symbol": nxt.symbol, "event": "reentry", "parent": nxt.parent,
+             "signal_bar": nxt.signal_bar, "bar": nf.bar, "date": nf.date,
+             "side": nf.side, "qty": nf.qty, "price": nf.price,
+             "equity_after": nf.equity_after,
+             "note": f"no cooldown: entry at open {nxt.entry_bar}"},
+        ])
+    return pd.DataFrame()
+
+
+def f2b_engine(data):
+    """Strategy B over the full history, engine-executed and exported."""
+    all_f, all_p, all_s, all_t = [], [], [], []
+    for symbol, d in data.items():
+        er_t = tercile(causal_percentile(d["er"]))
+        vol_t = tercile(causal_percentile(d["vol"]))
+        f, p, s, t = run_b_series(d["open"], d["close"], d["spread"], d["dates"],
+                                  d["z"], er_t, vol_t, symbol)
+        all_f.append(f); all_p.append(p); all_s.append(s); all_t.append(t)
+    fills = pd.concat(all_f, ignore_index=True)
+    parents = pd.concat(all_p, ignore_index=True)
+    signals = pd.concat(all_s, ignore_index=True)
+    parents["starting_capital"] = 1.0
+    fills["multiplier"] = 1.0
+    v2 = ROOT / "results" / "strategy_execution_v2"
+    v2.mkdir(parents=True, exist_ok=True)
+    fills.to_csv(v2 / "b_fills.csv", index=False)
+    parents.to_csv(v2 / "b_parents.csv", index=False)
+    signals.to_csv(v2 / "b_signals.csv", index=False)
+    terminal = pd.concat(all_t, ignore_index=True)
+    terminal.reindex(columns=parents.columns).to_csv(v2 / "b_terminal.csv", index=False)
+
+    a_parents = pd.read_csv(v2 / "a_parents.csv")
+    attribution, summary = attribution_tables(a_parents, parents, signals)
+    attribution.to_csv(v2 / "b_attribution.csv", index=False)
+    summary.to_csv(v2 / "b_attribution_summary.csv", index=False)
+    timeline = build_timeline(parents, signals, fills)
+    timeline.to_csv(v2 / "b_timeline.csv", index=False)
+
+    r = parents["return_pct"].to_numpy()
+    tail = max(1, int(round(0.05 * len(r))))
+    early = int((parents["exit_reason"] == "early_exit").sum())
+    print(f"\nFramework 2 B via engine: {len(parents)} parents, {len(fills)} fills,"
+          f" {early} early exits, {len(terminal)} terminal")
+    print(f"  mean {r.mean():+.6f}%  median {np.median(r):+.6f}%"
+          f"  worst {r.min():+.6f}%  worst5 {np.sort(r)[:tail].mean():+.6f}%"
+          f"  (tail {tail})  win {(r > 0).mean() * 100:.3f}%"
+          f"  avg hold {(parents['exit_bar'] - parents['entry_bar']).mean():.3f}")
+    print("  attribution:")
+    print(summary.round(4).to_string(index=False))
+    n_a, n_b = len(a_parents), len(parents)
+    sm = summary.set_index("group")
+    assert n_b - n_a == sm.loc["gained", "count"] - sm.loc["displaced", "count"]
+    a_recon = (sm.loc["shared", "a_sum_pct"] + sm.loc["displaced", "a_sum_pct"]) / n_a
+    b_recon = (sm.loc["shared", "b_sum_pct"] + sm.loc["gained", "b_sum_pct"]) / n_b
+    assert abs(a_recon - a_parents["return_pct"].mean()) <= 1e-12
+    assert abs(b_recon - parents["return_pct"].mean()) <= 1e-12
+    print(f"  identities: N_B-N_A={n_b - n_a} gained-displaced={sm.loc['gained', 'count'] - sm.loc['displaced', 'count']}"
+          f"  A recon {a_recon:+.6f}%  B recon {b_recon:+.6f}%"
+          f"  shared paired B-A {sm.loc['shared', 'b_minus_a_mean_pct']:+.6f}%"
+          f"  overall B-A {parents['return_pct'].mean() - a_parents['return_pct'].mean():+.6f}%")
+
+    old = pd.read_csv(OUT / "framework2_parents.csv")
+    old_b = old[old.strategy == "B"].sort_values(["symbol", "signal_bar"])
+    old_keys = list(zip(old_b.symbol, old_b.signal_bar.astype(int)))
+    new_keys = list(zip(parents.sort_values(["symbol", "signal_bar"]).symbol,
+                       parents.sort_values(["symbol", "signal_bar"]).signal_bar.astype(int)))
+    if old_keys != new_keys:
+        only_old = [k for k in old_keys if k not in set(new_keys)]
+        only_new = [k for k in new_keys if k not in set(old_keys)]
+        print(f"  target key comparison: old {len(old_keys)}, new {len(new_keys)},"
+              f" only_old {len(only_old)}, only_new {len(only_new)}")
+        if only_old or only_new:
+            print(f"    first only_old {only_old[:3]}  first only_new {only_new[:3]}")
+    return parents, fills, signals
+
+
 def trace_event(data, symbol, signal_bar):
     """Print the production path of one known event end to end."""
     d = data[symbol]
@@ -398,6 +641,12 @@ def main():
 
     f2a_engine(data)
     trace_event(data, "AUDCAD", 1171)
+    f2b_engine(data)
+    timeline = pd.read_csv(ROOT / "results" / "strategy_execution_v2" / "b_timeline.csv")
+    if not timeline.empty:
+        print("\n  B timeline:")
+        print(timeline[["event", "parent", "signal_bar", "bar", "side", "qty",
+                        "price", "equity_after", "note"]].to_string(index=False))
     agg, cand, parents = f2_history(data)
     parents.to_csv(OUT / "framework2_parents.csv", index=False)
     cand.to_csv(OUT / "candidate_dispositions.csv", index=False)
