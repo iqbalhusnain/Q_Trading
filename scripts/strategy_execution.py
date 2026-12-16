@@ -82,74 +82,116 @@ def f1_replay(data, matched, sign):
 
 
 def f2_history(data):
-    """Chronological per-strategy execution over every eligible crossing."""
-    records, summaries, candidates = [], [], []
+    """Chronological per-strategy execution: no future scans, C stays in momentum.
+
+    Decisions at a completed close, execution at the next open, liquidation by
+    instrument-bar count (b+21). B is eligible for a fresh signal right after its
+    early exit (the repeat signal itself is consumed). C keeps its momentum state
+    until the original scheduled exit.
+    """
+    parents, candidates = [], []
     for symbol, d in data.items():
-        z, o, sp = d["z"], d["open"], d["spread"]
+        z, o, sp, dates = d["z"], d["open"], d["spread"], d["dates"]
         er_t, vol_t = tercile(causal_percentile(d["er"])), tercile(causal_percentile(d["vol"]))
-        dates = d["dates"]
         n = len(z)
-        cross_bar, cross_sign = [], []
+        cross = {}
         for i in range(1, n):
             if np.isfinite(z[i - 1]) and np.isfinite(z[i]):
                 if z[i - 1] > -2 >= z[i]:
-                    cross_bar.append(i); cross_sign.append(-1)
+                    cross[i] = -1
                 elif z[i - 1] < 2 <= z[i]:
-                    cross_bar.append(i); cross_sign.append(1)
+                    cross[i] = 1
         for strat in "ABC":
-            state = 0            # 0 flat, 1 reversal, 2 momentum
-            entry = sched = repeat = None
-            lock = -1
+            state, entry, sched, rep, psign, flip = 0, None, None, None, 0, None
             consumed = set()
-            trades = []
-            holding = []
+            pid = 0
             for i in range(1, n):
-                if state == 1 and repeat is not None and i == repeat + 1:
-                    exit_ret = leg(o, sp, entry, i, -parent_sign)
-                    if strat == "B":
-                        trades.append(exit_ret); holding.append(i - entry)
-                        state, lock = 0, i + 1
-                    elif strat == "C":
-                        mom_ret = leg(o, sp, i, sched, parent_sign)
-                        trades.append((1 + exit_ret) * (1 + mom_ret) - 1)
-                        holding.append(sched - entry)
-                        state = 0
-                    repeat = None
-                if state != 0 and i == sched:
+                if state and i == sched:  # scheduled liquidation executes first
                     if state == 1:
-                        trades.append(leg(o, sp, entry, i, -parent_sign))
-                        holding.append(i - entry)
+                        ret = leg(o, sp, entry, i, -psign)
+                    else:
+                        ret = ((1 + leg(o, sp, entry, flip, -psign))
+                               * (1 + leg(o, sp, flip, i, psign)) - 1)
+                    parents.append({"symbol": symbol, "strategy": strat, "parent": pid,
+                                    "signal_bar": entry - 1, "entry_bar": entry,
+                                    "scheduled_exit": sched, "actual_exit": i,
+                                    "repeat_bar": rep, "flip_bar": flip,
+                                    "return_pct": ret * 100, "exit_reason": "scheduled",
+                                    "legs": 2 if state == 2 else 1})
                     state = 0
-                if i - 1 in cross_bar and i > lock and state == 0:
-                    j = cross_bar.index(i - 1)
-                    sg = cross_sign[j]
-                    if er_t[i - 1] == 2 and vol_t[i - 1] == 2 and (i - 1) not in consumed:
-                        parent_sign = sg
-                        state, entry, sched = 1, i, i + HOLD
-                        repeat = next((bb for bb, ss in zip(cross_bar, cross_sign)
-                                       if bb > i - 1 and ss == sg and bb < sched - 1
-                                       and er_t[bb] == 2 and vol_t[bb] == 2), None)
-                        if repeat is not None:
-                            consumed.add(repeat)
-                        candidates.append({"symbol": symbol, "strategy": strat,
-                                           "signal_bar": i - 1, "signal_date": dates.iloc[i - 1],
-                                           "disposition": "entered"})
+                sig = cross.get(i - 1)
+                if sig is not None:
+                    if state == 0:
+                        if (i - 1) not in consumed and er_t[i - 1] == 2 and vol_t[i - 1] == 2:
+                            pid += 1
+                            entry, sched, psign, rep, flip = i, i + HOLD, sig, None, None
+                            state = 1
+                            candidates.append({"symbol": symbol, "strategy": strat,
+                                               "signal_bar": i - 1,
+                                               "signal_date": dates.iloc[i - 1],
+                                               "disposition": "entered"})
+                        else:
+                            candidates.append({"symbol": symbol, "strategy": strat,
+                                               "signal_bar": i - 1,
+                                               "signal_date": dates.iloc[i - 1],
+                                               "disposition": "skipped"})
+                    elif state == 1:
+                        if sig == psign and er_t[i - 1] == 2 and vol_t[i - 1] == 2 and i - 1 < sched - 1:
+                            rep = i - 1
+                            consumed.add(i - 1)
+                            candidates.append({"symbol": symbol, "strategy": strat,
+                                               "signal_bar": i - 1,
+                                               "signal_date": dates.iloc[i - 1],
+                                               "disposition": "repeat"})
+                            if strat == "B":
+                                parents.append({"symbol": symbol, "strategy": strat, "parent": pid,
+                                                "signal_bar": entry - 1, "entry_bar": entry,
+                                                "scheduled_exit": sched, "actual_exit": i,
+                                                "repeat_bar": rep, "flip_bar": None,
+                                                "return_pct": leg(o, sp, entry, i, -psign) * 100,
+                                                "exit_reason": "early_exit", "legs": 1})
+                                state = 0
+                            elif strat == "C":
+                                flip, state = i, 2
+                        else:
+                            candidates.append({"symbol": symbol, "strategy": strat,
+                                               "signal_bar": i - 1,
+                                               "signal_date": dates.iloc[i - 1],
+                                               "disposition": "blocked_reversal"})
                     else:
                         candidates.append({"symbol": symbol, "strategy": strat,
-                                           "signal_bar": i - 1, "signal_date": dates.iloc[i - 1],
-                                           "disposition": "skipped_locked_or_regime"})
-            if state == 1:
-                trades.append(leg(o, sp, entry, min(sched, n - 1), -parent_sign))
-                holding.append(min(sched, n - 1) - entry)
-            t = np.array(trades) * 100
-            summaries.append({"symbol": symbol, "strategy": strat, "parents": len(t),
-                              "mean_pct": t.mean() if len(t) else np.nan,
-                              "median_pct": np.median(t) if len(t) else np.nan,
-                              "win_pct": (t > 0).mean() * 100 if len(t) else np.nan,
-                              "worst_pct": t.min() if len(t) else np.nan,
-                              "worst5_mean_pct": np.sort(t)[:max(1, len(t) // 20)].mean() if len(t) else np.nan,
-                              "avg_hold": np.mean(holding) if holding else np.nan})
-    return pd.DataFrame(summaries), pd.DataFrame(candidates)
+                                           "signal_bar": i - 1,
+                                           "signal_date": dates.iloc[i - 1],
+                                           "disposition": "blocked_momentum"})
+            if state:  # terminal liquidation at the last available bar
+                last = n - 1
+                if state == 1:
+                    ret = leg(o, sp, entry, last, -psign)
+                else:
+                    ret = ((1 + leg(o, sp, entry, flip, -psign))
+                           * (1 + leg(o, sp, flip, last, psign)) - 1)
+                parents.append({"symbol": symbol, "strategy": strat, "parent": pid,
+                                "signal_bar": entry - 1, "entry_bar": entry,
+                                "scheduled_exit": sched, "actual_exit": last,
+                                "repeat_bar": rep, "flip_bar": flip,
+                                "return_pct": ret * 100, "exit_reason": "terminal",
+                                "legs": 2 if state == 2 else 1})
+    parents = pd.DataFrame(parents)
+    stats = []
+    for strat, g in parents.groupby("strategy"):
+        r = g["return_pct"].to_numpy()
+        stats.append({"strategy": strat, "parents": len(r), "mean_pct": r.mean(),
+                      "median_pct": np.median(r), "win_pct": (r > 0).mean() * 100,
+                      "worst_pct": r.min(),
+                      "worst5_mean_pct": np.sort(r)[:max(1, int(round(0.05 * len(r))))].mean(),
+                      "avg_hold": (g["actual_exit"] - g["entry_bar"]).mean(),
+                      "early_exits": int((g["exit_reason"] == "early_exit").sum()),
+                      "flips": int(g["flip_bar"].notna().sum()),
+                      "terminal": int((g["exit_reason"] == "terminal").sum())})
+    key = lambda df: sorted(zip(df["symbol"], df["entry_bar"]))
+    a, cc = parents[parents.strategy == "A"], parents[parents.strategy == "C"]
+    assert key(a) == key(cc), "A and C must share parent keys"
+    return pd.DataFrame(stats), pd.DataFrame(candidates), parents
 
 
 def main():
@@ -175,17 +217,9 @@ def main():
     no_rep = f1[f1["repeat_bar"].isna()]
     print(f"  no-repeat A=B=C: {np.allclose(no_rep[['A_saved','B_saved','C_saved']], no_rep[['A_engine','B_engine','C_engine']])}")
 
-    summ, cand = f2_history(data)
-    summ.to_csv(OUT / "framework2_by_instrument.csv", index=False)
+    agg, cand, parents = f2_history(data)
+    parents.to_csv(OUT / "framework2_parents.csv", index=False)
     cand.to_csv(OUT / "candidate_dispositions.csv", index=False)
-    agg = summ.groupby("strategy").agg(instruments=("symbol", "nunique"),
-                                      parents=("parents", "sum"),
-                                      mean_pct=("mean_pct", "mean"),
-                                      median_pct=("median_pct", "mean"),
-                                      win_pct=("win_pct", "mean"),
-                                      worst_pct=("worst_pct", "min"),
-                                      worst5_mean_pct=("worst5_mean_pct", "mean"),
-                                      avg_hold=("avg_hold", "mean")).reset_index()
     agg.to_csv(OUT / "framework2_aggregate.csv", index=False)
     print("\nFramework 2 (chronological, full history):")
     print(agg.round(3).to_string(index=False))
