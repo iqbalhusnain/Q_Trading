@@ -1,0 +1,35 @@
+# Paper Trading Progress
+
+Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
+
+## Milestones
+
+| Milestone | Status | Notes |
+|---|---|---|
+| 3A — Remaining timing correction and frozen paper protocol | PASS | Fixed portfolio replay gross-exposure cap to use decision-time (prev-bar/prev-FX) exposure during sequential entry sizing; added regression tests. Frozen historical portfolio results unchanged. Protocol frozen in `docs/PAPER_TRADING_PROTOCOL_V1.md`. |
+| 3B — Production Strategy C state machine and historical parity | NOT STARTED | Reuse verified `scripts/strategy_execution.py` / `scripts/mr_alpha.py` logic; implement persistent C state machine and historical parity harness. |
+| 3C — Persistent simulated account, SQLite and independent verifier | NOT STARTED | SQLite transactional accounting, restart-safe/idempotent state, backups/integrity checks, independent verifier. |
+| 3D — Read-only MT5 adapter and automated execution scheduler | NOT STARTED | Read-only MT5 market-data adapter (no order submission), session/completed-bar detection, pending-order scheduler, missed-execution policy. |
+| 3E — Professional dashboard and notifications | NOT STARTED | Localhost FastAPI+HTML/CSS/JS/Plotly dashboard, local Windows notifications, exports. |
+| 3F — Windows installation, recovery tests and operational readiness | NOT STARTED | Windows launchers, isolated venv/pinned deps, recovery/crash/duplicate-startup tests, readiness report. |
+
+## 3A verification evidence (completed this session)
+
+- **Timing correction (engineering only):** `scripts/portfolio_replay_2c.py` now computes decision-time gross exposure (`gross_for_cap_usd`, previous available bar/FX) and uses it for sequential entry cap checks (`gross_before` for each simultaneous entry). Same-day mark gross remains for end-of-day valuation. Execution-time fill FX remains previous-close decision FX (causal). Added exported fields `gross_exposure_decision_usd` / `gross_for_cap_usd` to fills for audit.
+- **Regression tests added:** `tests/test_portfolio_timing_3a.py` (6 tests) covers simultaneous entries/common snapshot, existing positions, binding gross-limit behavior under future same-day close perturbation, simultaneous exit+entry same day, Strategy C flip future same-day close/FX perturbation, and future same-day FX perturbation (no effect on opening qty/cashflows).
+- **Verification:** `python scripts/check_portfolio_2c.py` PASS (A/B/C final equity reconstructed; max daily equity recon error 7.28e-11 / 8.73e-11 / 5.82e-11 USD; 0 identity mismatches; 0 open; corruption PASS). `python -m pytest tests/test_portfolio_timing_3a.py tests/test_portfolio_2c.py tests/test_strategy_c.py tests/test_verifier_c.py tests/test_strategy_b.py tests/test_verifier_ab.py tests/test_strategy_execution.py tests/test_execution_accounting.py -q` => **42 passed, 2 warnings**.
+- **Frozen historical portfolio impact:** NO CHANGE to frozen 2C summary metrics. A/B/C ending 105632.330325 / 106853.041911 / 112109.618059 USD; net 5632.33 / 6853.04 / 12109.62 USD; max DD -6.68% / -5.67% / -1.44%; fills 878/976/1204; skipped 0. Core fill qty/price/realized/cash/equity/FX columns identical to committed `e98f8ea` (max diff 0.0); only new audit columns added.
+- **Protocol frozen:** `docs/PAPER_TRADING_PROTOCOL_V1.md` created (strategy/rules/FX/cost/missed-execution/restart/evaluation/safety). Prospective observation start timestamp NOT set.
+
+## Exact continuation instructions (resume at 3B)
+
+1. **Do not** change frozen strategy/signal/regime/entry/flip/holding/allocation/universe/cost rules. Read `docs/PAPER_TRADING_PROTOCOL_V1.md`, `docs/PORTFOLIO_PROTOCOL_2C.md`, `FINAL_PORTFOLIO_DECISION.md`, `scripts/strategy_execution.py`, `src/qtrading/execution/engine.py`, `scripts/mr_alpha.py`.
+2. Create `src/qtrading/paper/` (or equivalent) with a production Strategy C state machine that reuses verified crossing/regime/eligibility logic (extract shared pure functions; do not duplicate formulas). States: `FLAT, PENDING_ENTRY, REVERSAL, PENDING_FLIP, MOMENTUM, PENDING_EXIT, CLOSED`. Enforce: one active parent per instrument; scheduled liquidation before fresh same-open entry; first qualifying same-direction repeat flip only when execution before scheduled liquidation; close reversal before opening momentum; momentum sized from actual post-close sleeve equity; ignore additional crossings during momentum; never extend holding period; boundary at b+20 preserved (no flip on expiring parent bar); instrument trading bars counted (not calendar days).
+3. Build a historical clock/market-data adapter feeding completed D1 bars/quotes into the same production state machine. Add parity tests reconciling to verified ledgers (`results/strategy_execution_v2/*`, historical reference): 439 parents, 163 flips, 276 no-flip, 1204 fills, original parent keys/execution bars, holding periods, directions, post-close flip sizing. Do not hardcode targets.
+4. Only after 3B parity passes: 3C SQLite/persistence/accounting/independent verifier; 3D read-only MT5 adapter (no `order_send`/position modification, must be incapable of broker orders) + scheduler; 3E dashboard/notifications; 3F installers/recovery/readiness. Commit each milestone separately. Keep operational DB/private market data out of Git.
+5. Safety gate every milestone: no broker order submission path; tests proving no broker order submission. Do not declare READY FOR PROSPECTIVE PAPER OBSERVATION unless actual MT5 integration is tested. Do not start prospective observation on synthetic/historical data.
+
+## Blockers / external dependencies
+
+- Actual MT5 terminal + Python `MetaTrader5` package + broker symbol availability required for 3D live integration tests; not executed this session.
+- `results/strategy_execution_v2/run.log`, `results/strategy_execution_v2/run_b.log`, `results/strategy_execution_v2_pre_fix/` are untracked local leftovers (not committed).

@@ -213,14 +213,15 @@ def replay_strategy(strategy, fills_df, parents_df, market, calendar):
             # CAUSAL: sizing/equity snapshot uses prior available FX/marks (no same-session close)
             unreal, gross, _ = mtm(date, fx_mode="decision", update_last=False)
             eq_snapshot = cash + unreal
-            gross_before = gross
+            gross_before = gross  # decision-time gross (mtm used fx_mode=decision and prev bars)
             for e in entries:
                 row = _process_fill(e, date, eq_snapshot, strategy, cash, positions, sleeves,
                                     market, fx_obs, carried, fill_rows, skipped, mode="entry",
                                     gross_before=gross_before)
                 if row is not None:
                     cash = row["cash_after"]
-                    gross_before = row["gross_exposure_usd"]
+                    # use decision-time gross for subsequent cap checks (no same-session close/FX)
+                    gross_before = row.get("gross_for_cap_usd", row["gross_exposure_usd"])
 
         unreal, gross, net = mtm(date, fx_mode="mark", update_last=True)
         daily_rows.append({
@@ -307,19 +308,37 @@ def _process_fill(e, date, equity_snapshot, strategy, cash, positions, sleeves,
                           "last_bar": market.get(e["symbol"], {}).get(date)}
         pos_after_qty = new_qty
 
+    # Valuation for cap/entry sequencing must not use same-session close/FX.
+    # For entry/fill processing we compute decision-time gross (prev available bar/FX).
+    # End-of-day mark valuation is computed separately by replay loop.
+    val_mode = "decision" if mode == "entry" else "mark"
     unreal = 0.0
     gross = 0.0
+    gross_decision = 0.0
     for p in positions.values():
         sym = p["symbol"]
-        bar = market.get(sym, {}).get(date) or p.get("last_bar")
-        if bar is None:
+        mkt = market.get(sym, {})
+        bar_mark = mkt.get(date) or p.get("last_bar")
+        # decision valuation uses previous available bar
+        prev_dt = _prev_available_date(mkt, date)
+        bar_dec = mkt.get(prev_dt) if prev_dt else p.get("last_bar")
+        if bar_mark is None and bar_dec is None:
             continue
-        rate_k, _ = fx_rate(sym, date, market, fx_obs, carried, mode="mark")
-        mark_px = bar["bid"] if p["qty"] > 0 else bar["ask"]
-        unreal += p["qty"] * (mark_px - p["avg_price"]) * p["multiplier"] * rate_k
-        gross += abs(p["qty"]) * mark_px * p["multiplier"] * rate_k
+        rate_mark, _ = fx_rate(sym, date, market, fx_obs, carried, mode="mark")
+        rate_dec, _ = fx_rate(sym, date, market, fx_obs, carried, mode="decision")
+        if bar_mark is not None:
+            mark_px = bar_mark["bid"] if p["qty"] > 0 else bar_mark["ask"]
+            unreal += p["qty"] * (mark_px - p["avg_price"]) * p["multiplier"] * rate_mark
+            gross += abs(p["qty"]) * mark_px * p["multiplier"] * rate_mark
+        if bar_dec is not None:
+            dec_px = bar_dec["bid"] if p["qty"] > 0 else bar_dec["ask"]
+            gross_decision += abs(p["qty"]) * dec_px * p["multiplier"] * rate_dec
+        elif bar_mark is not None:
+            dec_px = bar_mark["bid"] if p["qty"] > 0 else bar_mark["ask"]
+            gross_decision += abs(p["qty"]) * dec_px * p["multiplier"] * rate_dec
     equity_after = cash + unreal
     sleeve_value_usd_after = sleeve["initial_usd"] + sleeve["realized_usd"] - sleeve["fees_usd"]
+    gross_for_cap = gross_decision if mode == "entry" else gross
 
     row = {
         "strategy": strategy, "date": date, "bar": e["bar"], "symbol": e["symbol"],
@@ -332,7 +351,7 @@ def _process_fill(e, date, equity_snapshot, strategy, cash, positions, sleeves,
         "fx_direction": fx["direction"], "fx_carried": fx["carried"], "fx_mode": fx.get("mode"),
         "realized_quote": realized_quote, "realized_usd": realized_usd,
         "cash_after": cash, "unrealized_after": unreal, "equity_after": equity_after,
-        "gross_exposure_usd": gross, "position_qty_after": pos_after_qty, "reason": e["reason"],
+        "gross_exposure_usd": gross, "gross_exposure_decision_usd": gross_decision, "gross_for_cap_usd": gross_for_cap, "position_qty_after": pos_after_qty, "reason": e["reason"],
         "ledger_qty": e["ledger_qty"], "ledger_equity_after": e["ledger_equity_after"],
         "equity_snapshot_used": equity_snapshot,
         "sleeve_value_usd_after": sleeve_value_usd_after,
