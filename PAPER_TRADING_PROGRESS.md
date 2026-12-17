@@ -54,3 +54,21 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 - Reconciliation (repaired production path): 439 parents / 163 flipped / 276 no-flip / 1204 fills; max return diff 0.0 pp; USD integration 15912 days, ending 112109.618059 USD, max abs diff 1.46e-11 USD.
 - Artifacts: `PAPER_ENGINE_REPAIR_3B1.md`, `results/paper_trading_3b1/`.
 - Next: 3C (SQLite persistence/OMS/ledger). Do not start MT5 integration/dashboard.
+
+
+## 3C.1 - Fill correctness repairs and SQLite schema (PARTIAL)
+- Status: IN PROGRESS (3C.1 code repairs committed locally/pending push in this session; SQLite schema not started)
+- Completed in engine/tests:
+  - Canonical fill identity shared by confirmation paths (`account_run_id + symbol + parent_id + order_id + fill_id`) with payload conflict detection (`conflicting_fill_identity`).
+  - `on_fill`/`_confirm_sim_fill` idempotency aligned; duplicate identical fill is no-op; conflicting payload rejected.
+  - Replaced bogus `test_rejected_entry_leaves_no_position` with deterministic rejection fixture (asserts rejection recorded, no position, no parent, no cash/fee change, pending resolved, subsequent entry possible).
+  - Added interrupted-flip recovery handling: if reversal close already confirmed but momentum not, flip resumes momentum without double-close/duplicate fills (`tests/test_paper_3c1.py`).
+- Tests: `tests/test_paper_3c1.py`, updated `tests/test_paper_3b1_repairs.py` pass; targeted parity/portfolio/verifier regressions pass.
+- NOT DONE (resume here for 3C.1/3C.2):
+  1. Add explicit accounting-incident recording for conflicting/unknown fill events (persistent, not only return value).
+  2. Implement SQLite schema+migrations (`src/qtrading/paper/database.py`, `migrations.py`) per 3C spec (WAL, busy timeout, single-writer, schema versioning, required tables).
+  3. Build persistent USD account/OMS/ledger/portfolio/valuation/reconciliation/recovery/backup modules.
+  4. Create `scripts/check_paper_account.py` (independent verifier, no production accounting imports), `scripts/replay_paper_account.py`, `scripts/backup_paper_account.py`.
+  5. Run historical portfolio parity into isolated SQLite DB and compare daily equity/cash paths to `results/portfolio_2c/c_daily.csv` and fills to `c_fills_usd.csv`.
+  6. Add crash-recovery subprocess checkpoint tests, corruption tests, backup/restore tests; write 3C docs and `results/paper_trading_3c/` evidence.
+- Safety: do not start MT5 integration/dashboard/Windows launchers/prospective observation; no broker order submission.

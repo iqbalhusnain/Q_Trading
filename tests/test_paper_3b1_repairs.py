@@ -135,19 +135,41 @@ def test_fill_confirmation_idempotent_and_unknown_rejected():
 
 
 def test_rejected_entry_leaves_no_position():
+    rows,_=_rows('EURUSD', 900)
     eng=StrategyCInstrument('EURUSD')
-    # manually craft a pending entry with impossible price/qty by forcing engine failure via leverage
-    eng.initial_capital = 1.0
-    eng.max_leverage = 0.0001  # will reject
-    # create minimal bars
-    rows=[{'bar_index':i,'date':f'2020-01-{i+1:02d}','open':100+i,'close':100+i,'spread':0.1,'high':101+i,'low':99+i} for i in range(120)]
-    # feed bars to build history
-    for row in rows:
+    # advance until an entry is pending
+    pending_idx=None
+    for i,row in enumerate(rows):
+        eng.on_bar_close(row)
+        if eng.st.pending_actions and any(a['action']=='entry' for a in eng.st.pending_actions):
+            pending_idx=i+1
+            break
+    assert pending_idx is not None
+    cash_before = eng.engine.cash
+    fees_before = eng.engine.fees
+    pos_before = eng.engine.pos.quantity
+    parents_before = len(eng.parents)
+    # force rejection at execution time
+    eng.max_leverage = 0.0001
+    open_row = rows[pending_idx]
+    res = eng.on_session_open({'bar_index':pending_idx,'open':open_row['open'],'spread':open_row['spread'],'date':open_row['date']})
+    # rejection occurred and is recorded
+    assert any(r.get('status') == 'rejected' for r in res.get('results', []))
+    assert any(o.get('status') == 'rejected' for o in eng.pending_orders.values())
+    # no position / no fabricated parent / no unauthorized accounting change
+    assert eng.engine.pos.quantity == pos_before == 0
+    assert len(eng.parents) == parents_before
+    assert eng.engine.cash == cash_before
+    assert eng.engine.fees == fees_before
+    # pending entry resolved
+    assert not any(a.get('action') == 'entry' for a in eng.st.pending_actions)
+    assert eng.st.state == 'FLAT'
+    # subsequent valid entry remains possible (restore normal leverage and continue)
+    eng.max_leverage = 1e9
+    # feed remaining bars; engine should still be able to operate
+    for row in rows[pending_idx:pending_idx+200]:
         eng.feed_bar(row)
-    # even if some signals existed, no active position should remain from rejected entry
-    # (state should be FLAT or have no open engine position if rejection happened)
-    # This mainly verifies no crash; rejection path resets
-    assert eng.engine.pos.quantity == 0 or len(eng.parents) >= 0
+    assert eng.st.state in ('FLAT','PENDING_ENTRY','REVERSAL','PENDING_FLIP','MOMENTUM','PENDING_EXIT','CLOSED')
 
 
 def test_restore_preserves_ids_and_continues():

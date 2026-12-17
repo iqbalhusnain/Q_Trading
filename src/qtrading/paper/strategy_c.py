@@ -32,8 +32,9 @@ def _event_id(symbol: str, kind: str, bar: int, seq: int = 0) -> str:
 class StrategyCInstrument:
     """One-instrument Strategy C state machine (production)."""
 
-    def __init__(self, symbol: str, initial_capital: float = 1.0, max_leverage: float = 1e9):
+    def __init__(self, symbol: str, initial_capital: float = 1.0, max_leverage: float = 1e9, account_run_id: str = "local"):
         self.symbol = symbol
+        self.account_run_id = account_run_id
         self.st = InstrumentState(symbol=symbol)
         self.initial_capital = initial_capital
         self.max_leverage = max_leverage
@@ -54,6 +55,7 @@ class StrategyCInstrument:
         # pending simulated orders awaiting confirmation / idempotency
         self.pending_orders: dict[str, dict[str, Any]] = {}
         self._processed_fill_keys: list[str] = []
+        self._processed_fill_payloads: dict[str, dict[str, Any]] = {}
         self._fill_seq = 0
         # pending open quote (current session, close not yet known)
         self._pending_open: dict[int, dict[str, Any]] = {}
@@ -92,7 +94,9 @@ class StrategyCInstrument:
             "max_seen_bar": self._max_seen_bar,
             "pending_orders": self.pending_orders,
             "processed_fill_keys": self._processed_fill_keys,
+            "processed_fill_payloads": self._processed_fill_payloads,
             "fill_seq": self._fill_seq,
+            "account_run_id": self.account_run_id,
         }
 
     def restore_state(self, payload: dict[str, Any]) -> None:
@@ -139,7 +143,9 @@ class StrategyCInstrument:
         self.engine.terminal_equity = e.get("terminal_equity")
         self.pending_orders = dict(payload.get("pending_orders", {}))
         self._processed_fill_keys = list(payload.get("processed_fill_keys", []))
+        self._processed_fill_payloads = dict(payload.get("processed_fill_payloads", {}))
         self._fill_seq = int(payload.get("fill_seq", len(self.fills)))
+        self.account_run_id = payload.get("account_run_id", getattr(self, "account_run_id", "local"))
 
     # ----------------- helpers -----------------
     def _stamp(self, i: int):
@@ -181,6 +187,29 @@ class StrategyCInstrument:
             "regime_ok": bool(er_t == 2 and vol_t == 2),
             "disposition": disposition, "parent": parent_id,
         })
+
+    def _fill_identity(self, *, order_id, fill_id, bar=None, side=None, qty=None, price=None, symbol=None, parent_id=None):
+        # canonical identity key (stable); payload validated separately
+        return "|".join([
+            str(self.account_run_id),
+            str(symbol or self.symbol),
+            str(parent_id if parent_id is not None else ""),
+            str(order_id),
+            str(fill_id),
+        ])
+
+    def _fill_payload(self, *, order_id, fill_id, bar, side, qty, price, symbol=None, parent_id=None):
+        return {
+            "account_run_id": str(self.account_run_id),
+            "symbol": str(symbol or self.symbol),
+            "parent_id": parent_id,
+            "order_id": str(order_id),
+            "fill_id": str(fill_id),
+            "bar": bar,
+            "side": str(side),
+            "qty": float(qty) if qty is not None else None,
+            "price": float(price) if price is not None else None,
+        }
 
     def _append_fill_row(self, f, parent: int, signal_bar: int, leg: str, reason: str, bar: int,
                          flip_decision_bar=None, post_close_equity=None, momentum_sizing_price=None, original_sched=None):
@@ -434,25 +463,38 @@ class StrategyCInstrument:
 
     def on_fill(self, fill: dict[str, Any]) -> dict[str, Any]:
         # Confirm an execution fill (synchronous sim or external). Idempotent.
-        key = str(fill.get("event_id") or f"{fill.get('order_id')}|{fill.get('fill_id')}|{fill.get('bar')}")
-        if key in self._processed_fill_keys:
-            return {"status": "duplicate", "event_id": key}
+        identity = self._fill_identity(
+            order_id=fill.get("order_id"), fill_id=fill.get("fill_id"),
+            symbol=fill.get("symbol", self.symbol), parent_id=fill.get("parent_id")
+        )
+        payload = self._fill_payload(
+            order_id=fill.get("order_id"), fill_id=fill.get("fill_id"), bar=fill.get("bar"),
+            side=fill.get("side"), qty=fill.get("qty"), price=fill.get("price"),
+            symbol=fill.get("symbol", self.symbol), parent_id=fill.get("parent_id")
+        )
+        legacy = str(fill.get("event_id") or f"{fill.get('order_id')}|{fill.get('fill_id')}|{fill.get('bar')}")
+        if identity in self._processed_fill_payloads:
+            prev = self._processed_fill_payloads.get(identity)
+            if prev is not None and prev.get("payload") != payload:
+                return {"status": "rejected", "reason": "conflicting_fill_identity", "identity": identity}
+            return {"status": "duplicate", "identity": identity}
         order_id = fill.get("order_id")
-        if order_id and order_id in self.pending_orders:
-            self.pending_orders[order_id]["status"] = "confirmed"
-            self.pending_orders[order_id]["confirmed_fill"] = fill
-            self._processed_fill_keys.append(key)
+        known_pending = order_id and order_id in self.pending_orders and self.pending_orders[order_id].get("status") == "pending"
+        known_fill = order_id and order_id in {x.get("order_id") for x in self.fills}
+        if not known_pending and not known_fill:
+            self._processed_fill_keys.append(legacy)
+            self._processed_fill_payloads[identity] = {"payload": payload, "status": "rejected_unknown"}
             if len(self._processed_fill_keys) > 10000:
                 self._processed_fill_keys = self._processed_fill_keys[-5000:]
-            return {"status": "ok", "event_id": key}
-        known = order_id and order_id in {x.get('order_id') for x in self.fills}
-        # record key for idempotency even on reject
-        self._processed_fill_keys.append(key)
+            return {"status": "rejected", "reason": "unknown_order_id", "order_id": order_id, "identity": identity}
+        if order_id in self.pending_orders:
+            self.pending_orders[order_id]["status"] = "confirmed"
+            self.pending_orders[order_id]["confirmed_fill"] = fill
+        self._processed_fill_keys.append(legacy)
+        self._processed_fill_payloads[identity] = {"payload": payload, "status": "confirmed"}
         if len(self._processed_fill_keys) > 10000:
             self._processed_fill_keys = self._processed_fill_keys[-5000:]
-        if not known:
-            return {"status": "rejected", "reason": "unknown_order_id", "order_id": order_id}
-        return {"status": "ok", "event_id": key}
+        return {"status": "ok", "identity": identity}
 
     def _stage_order(self, order_id: str, symbol: str, side: str, qty: float, bar: int, meta: dict[str, Any]) -> dict[str, Any]:
         if order_id in self.pending_orders and self.pending_orders[order_id].get("status") == "pending":
@@ -468,13 +510,19 @@ class StrategyCInstrument:
 
     def _confirm_sim_fill(self, f, parent: int, signal_bar: int, leg: str, reason: str, bar: int,
                           flip_decision_bar=None, post_close_equity=None, momentum_sizing_price=None, original_sched=None):
-        key = f"{f.order_id}|{f.fill_id}|{bar}|{leg}"
-        if key in self._processed_fill_keys:
+        identity = self._fill_identity(order_id=f.order_id, fill_id=f.fill_id, symbol=f.symbol, parent_id=parent)
+        payload = self._fill_payload(order_id=f.order_id, fill_id=f.fill_id, bar=bar, side=f.side,
+                                     qty=f.signed_qty_delta, price=f.price, symbol=f.symbol, parent_id=parent)
+        if identity in self._processed_fill_payloads:
+            prev = self._processed_fill_payloads[identity]
+            if prev.get("payload") != payload:
+                return {"status": "rejected", "reason": "conflicting_fill_identity", "identity": identity}
             return None
         if f.order_id in self.pending_orders:
             self.pending_orders[f.order_id]["status"] = "confirmed"
             self.pending_orders[f.order_id]["fill_id"] = f.fill_id
-        self._processed_fill_keys.append(key)
+        self._processed_fill_keys.append(identity)
+        self._processed_fill_payloads[identity] = {"payload": payload, "status": "confirmed", "leg": leg, "reason": reason}
         if len(self._processed_fill_keys) > 10000:
             self._processed_fill_keys = self._processed_fill_keys[-5000:]
         return self._append_fill_row(f, parent, signal_bar, leg, reason, bar,
@@ -541,28 +589,40 @@ class StrategyCInstrument:
         signal_bar = st.original_signal_bar
         sched = st.scheduled_exit_bar
         flip_bar = st.flip_decision_bar
-        close_side = "sell" if self.engine.pos.quantity > 0 else "buy"
         close_order = f"P{parent}-X"
-        staged = self._stage_order(close_order, self.symbol, close_side, abs(self.engine.pos.quantity), i,
-                                   {"action":"flip_close","parent":parent})
-        if staged.get("status") == "duplicate":
+        mom_order = f"P{parent}-M"
+        close_confirmed = self.pending_orders.get(close_order, {}).get("status") == "confirmed"
+        mom_confirmed = self.pending_orders.get(mom_order, {}).get("status") == "confirmed"
+        if mom_confirmed:
             return {"status": "duplicate", "action": "flip", "bar": i}
-        try:
-            close_fills = self._simulate_execute(close_order, self.symbol, close_side, abs(self.engine.pos.quantity), i, bid, ask)
-        except Exception as e:
-            self.pending_orders[close_order]["status"] = "rejected"
-            return {"status": "rejected", "action": "flip_close", "reason": str(e)}
-        if not close_fills:
-            self.pending_orders[close_order]["status"] = "rejected"
-            return {"status": "rejected", "action": "flip_close", "reason": "no_fill"}
-        post_close_equity = self.engine.state().equity
-        for f in close_fills:
-            self._confirm_sim_fill(f, parent, signal_bar, "flip_close", "flip_close", i,
-                                   flip_decision_bar=flip_bar, post_close_equity=post_close_equity,
-                                   momentum_sizing_price=None, original_sched=sched)
+        if close_confirmed:
+            # recovery: reversal already closed, momentum not yet confirmed
+            post_close_equity = self.engine.state().equity
+            # infer original reversal side from flip direction/signal: original side is -signal_direction
+            original_side = "long" if -(st.original_signal_direction or 0) > 0 else "short"
+            mom_side = "sell" if original_side == "long" else "buy"
+        else:
+            close_side = "sell" if self.engine.pos.quantity > 0 else "buy"
+            staged = self._stage_order(close_order, self.symbol, close_side, abs(self.engine.pos.quantity), i,
+                                       {"action":"flip_close","parent":parent})
+            if staged.get("status") == "duplicate":
+                return {"status": "duplicate", "action": "flip", "bar": i}
+            try:
+                close_fills = self._simulate_execute(close_order, self.symbol, close_side, abs(self.engine.pos.quantity), i, bid, ask)
+            except Exception as e:
+                self.pending_orders[close_order]["status"] = "rejected"
+                return {"status": "rejected", "action": "flip_close", "reason": str(e)}
+            if not close_fills:
+                self.pending_orders[close_order]["status"] = "rejected"
+                return {"status": "rejected", "action": "flip_close", "reason": "no_fill"}
+            post_close_equity = self.engine.state().equity
+            for f in close_fills:
+                self._confirm_sim_fill(f, parent, signal_bar, "flip_close", "flip_close", i,
+                                       flip_decision_bar=flip_bar, post_close_equity=post_close_equity,
+                                       momentum_sizing_price=None, original_sched=sched)
+            original_side = "long" if close_side == "sell" else "short"
+            mom_side = "sell" if original_side == "long" else "buy"
         # momentum only after confirmed close
-        reversal_side = "long" if close_side == "sell" else "short"
-        mom_side = "sell" if reversal_side == "long" else "buy"
         momentum_price = ask if mom_side == "buy" else bid
         mom_qty = post_close_equity / momentum_price
         mom_order = f"P{parent}-M"
