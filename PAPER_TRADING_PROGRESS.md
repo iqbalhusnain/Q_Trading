@@ -33,3 +33,13 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 
 - Actual MT5 terminal + Python `MetaTrader5` package + broker symbol availability required for 3D live integration tests; not executed this session.
 - `results/strategy_execution_v2/run.log`, `results/strategy_execution_v2/run_b.log`, `results/strategy_execution_v2_pre_fix/` are untracked local leftovers (not committed).
+
+
+## 3B - Production Strategy C engine and historical parity
+- Status: COMPLETE (local, pending commit)
+- Implemented production event-driven Strategy C engine in `src/qtrading/paper/` (`state.py`, `indicators.py`, `strategy_c.py`, `historical_clock.py`).
+- Decisions are generated from raw market data only (no reference ledger inputs). Reference ledgers used only by checker.
+- Replay/parity outputs: `results/paper_trading_3b/`.
+- Parity: parents 439, flipped 163, no-flip 276, fills 1204; exact key/entry/exit/side/flip-field match; max return diff 0.0 pp (<=1e-8 pp).
+- USD portfolio integration (newly generated fills through verified portfolio replay): daily equity path max abs diff 1.46e-11 USD; ending equity 112109.618059 USD.
+- Next: 3C (SQLite persistence/OMS/ledger) per master plan. Do not start prospective trading.

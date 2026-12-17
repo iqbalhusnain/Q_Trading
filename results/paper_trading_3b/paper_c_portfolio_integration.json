@@ -1,0 +1,13 @@
+{
+  "fill_rows": 1204,
+  "skipped": 0,
+  "days_compared": 15912,
+  "merge_both": 15912,
+  "ending_equity_ref": 112109.61805902964,
+  "ending_equity_new": 112109.61805902963,
+  "max_abs_diff_equity_usd": 1.4551915228366852e-11,
+  "max_abs_diff_cash_usd": 1.4551915228366852e-11,
+  "max_abs_diff_gross_usd": 7.275957614183426e-12,
+  "max_abs_diff_unrealized_usd": 1.1368683772161603e-13,
+  "pass": true
+}
