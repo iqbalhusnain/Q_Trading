@@ -59,6 +59,8 @@ class StrategyCInstrument:
         self._fill_seq = 0
         # pending open quote (current session, close not yet known)
         self._pending_open: dict[int, dict[str, Any]] = {}
+        # accounting/incidents (durable persistence handled by DB layer; engine keeps in-memory copy)
+        self.incidents: list[dict[str, Any]] = []
 
     # ----------------- persistence -----------------
     def get_state(self) -> dict[str, Any]:
@@ -97,6 +99,7 @@ class StrategyCInstrument:
             "processed_fill_payloads": self._processed_fill_payloads,
             "fill_seq": self._fill_seq,
             "account_run_id": self.account_run_id,
+            "incidents": self.incidents,
         }
 
     def restore_state(self, payload: dict[str, Any]) -> None:
@@ -146,6 +149,7 @@ class StrategyCInstrument:
         self._processed_fill_payloads = dict(payload.get("processed_fill_payloads", {}))
         self._fill_seq = int(payload.get("fill_seq", len(self.fills)))
         self.account_run_id = payload.get("account_run_id", getattr(self, "account_run_id", "local"))
+        self.incidents = list(payload.get("incidents", []))
 
     # ----------------- helpers -----------------
     def _stamp(self, i: int):
@@ -210,6 +214,88 @@ class StrategyCInstrument:
             "qty": float(qty) if qty is not None else None,
             "price": float(price) if price is not None else None,
         }
+
+    def _record_incident(self, *, category: str, event_identity: str | None, order_id=None, fill_id=None,
+                         parent_id=None, symbol=None, expected=None, received=None, resolution_status='recorded'):
+        rec = {
+            "timestamp_utc": None,
+            "account_run_id": self.account_run_id,
+            "event_identity": event_identity,
+            "symbol": symbol or self.symbol,
+            "parent_id": parent_id,
+            "order_id": order_id,
+            "fill_id": fill_id,
+            "category": category,
+            "expected": expected,
+            "received": received,
+            "resolution_status": resolution_status,
+        }
+        self.incidents.append(rec)
+        return rec
+
+    def _is_finite_positive(self, x) -> bool:
+        try:
+            v = float(x)
+        except Exception:
+            return False
+        return np.isfinite(v) and v > 0
+
+    def _validate_fill_candidate(self, *, order_id, fill_id, bar, side, qty, price, symbol=None, parent_id=None, source='external') -> tuple[bool, str | None, dict[str, Any] | None]:
+        pending = self.pending_orders.get(order_id) if order_id is not None else None
+        # unknown order
+        if pending is None:
+            # allow only if there is no record at all; completed-but-not-in-pending_orders should not happen in this engine,
+            # but treat as unknown/completed-order inconsistency.
+            known_completed = order_id and order_id in {x.get("order_id") for x in self.fills}
+            reason = "completed_order_new_fill" if known_completed else "unknown_order_id"
+            return False, reason, {"order_id": order_id}
+        status = pending.get("status")
+        if status == "rejected":
+            return False, "rejected_order_cannot_accept_fill", {"order_id": order_id, "status": status}
+        if status == "confirmed":
+            # full-fill-only: completed order cannot receive a second financial fill (new identity)
+            return False, "completed_order_new_fill", {"order_id": order_id, "status": status}
+        if status != "pending":
+            return False, "order_not_pending", {"order_id": order_id, "status": status}
+        # field validation
+        if symbol is not None and str(symbol) != str(pending.get("symbol", self.symbol)):
+            return False, "symbol_mismatch", {"expected": pending.get("symbol"), "received": symbol}
+        if side is None or str(side) not in ("buy", "sell"):
+            return False, "invalid_side", {"received": side}
+        if str(side) != str(pending.get("side")):
+            return False, "direction_mismatch", {"expected": pending.get("side"), "received": side}
+        try:
+            qv = float(qty)
+        except Exception:
+            return False, "invalid_quantity", {"received": qty}
+        if not np.isfinite(qv) or qv == 0.0:
+            return False, "invalid_quantity", {"received": qty}
+        # full-fill-only: magnitude must match staged order; sign must align with side
+        exp_qty = float(pending.get("qty"))
+        if abs(abs(qv) - abs(exp_qty)) > 1e-9:
+            return False, "quantity_mismatch", {"expected": exp_qty, "received": qty}
+        if str(side) == "buy" and qv < 0:
+            return False, "direction_mismatch", {"expected": "buy positive qty", "received": qty}
+        if str(side) == "sell" and qv > 0:
+            return False, "direction_mismatch", {"expected": "sell negative qty", "received": qty}
+        if not self._is_finite_positive(price):
+            return False, "invalid_price", {"received": price}
+        # parent validation when available
+        exp_parent = pending.get("meta", {}).get("parent") if isinstance(pending.get("meta"), dict) else None
+        if exp_parent is not None and parent_id is not None and int(parent_id) != int(exp_parent):
+            return False, "parent_mismatch", {"expected": exp_parent, "received": parent_id}
+        # basic bar validation
+        if bar is None:
+            return False, "missing_bar", {"received": bar}
+        try:
+            bi = int(bar)
+        except Exception:
+            return False, "invalid_bar", {"received": bar}
+        if bi < 0:
+            return False, "invalid_bar", {"received": bar}
+        if fill_id is None or str(fill_id) == "":
+            return False, "missing_fill_id", {"received": fill_id}
+        return True, None, {"expected": {"symbol": pending.get("symbol"), "side": pending.get("side"), "qty": exp_qty, "parent": exp_parent, "order_id": order_id}}
 
     def _append_fill_row(self, f, parent: int, signal_bar: int, leg: str, reason: str, bar: int,
                          flip_decision_bar=None, post_close_equity=None, momentum_sizing_price=None, original_sched=None):
@@ -473,23 +559,37 @@ class StrategyCInstrument:
             symbol=fill.get("symbol", self.symbol), parent_id=fill.get("parent_id")
         )
         legacy = str(fill.get("event_id") or f"{fill.get('order_id')}|{fill.get('fill_id')}|{fill.get('bar')}")
+        # identical duplicate = no-op
         if identity in self._processed_fill_payloads:
             prev = self._processed_fill_payloads.get(identity)
             if prev is not None and prev.get("payload") != payload:
+                self._record_incident(category="conflicting_fill_identity", event_identity=identity,
+                                      order_id=fill.get('order_id'), fill_id=fill.get('fill_id'),
+                                      parent_id=fill.get('parent_id'), symbol=fill.get('symbol', self.symbol),
+                                      expected=prev.get('payload'), received=payload, resolution_status='rejected')
                 return {"status": "rejected", "reason": "conflicting_fill_identity", "identity": identity}
             return {"status": "duplicate", "identity": identity}
         order_id = fill.get("order_id")
-        known_pending = order_id and order_id in self.pending_orders and self.pending_orders[order_id].get("status") == "pending"
-        known_fill = order_id and order_id in {x.get("order_id") for x in self.fills}
-        if not known_pending and not known_fill:
+        ok, reason, details = self._validate_fill_candidate(
+            order_id=order_id, fill_id=fill.get("fill_id"), bar=fill.get("bar"), side=fill.get("side"),
+            qty=fill.get("qty"), price=fill.get("price"), symbol=fill.get("symbol", self.symbol),
+            parent_id=fill.get("parent_id"), source='external')
+        if not ok:
+            self._record_incident(category=reason or "invalid_fill", event_identity=identity,
+                                  order_id=order_id, fill_id=fill.get("fill_id"), parent_id=fill.get('parent_id'),
+                                  symbol=fill.get('symbol', self.symbol), expected=(details or {}).get('expected'),
+                                  received=payload, resolution_status='rejected')
+            # record rejected identity for idempotent redelivery detection (no financial effect)
             self._processed_fill_keys.append(legacy)
-            self._processed_fill_payloads[identity] = {"payload": payload, "status": "rejected_unknown"}
+            self._processed_fill_payloads[identity] = {"payload": payload, "status": "rejected", "reason": reason}
             if len(self._processed_fill_keys) > 10000:
                 self._processed_fill_keys = self._processed_fill_keys[-5000:]
-            return {"status": "rejected", "reason": "unknown_order_id", "order_id": order_id, "identity": identity}
+            return {"status": "rejected", "reason": reason, "identity": identity, "details": details}
+        # confirmed valid fill for pending order
         if order_id in self.pending_orders:
             self.pending_orders[order_id]["status"] = "confirmed"
             self.pending_orders[order_id]["confirmed_fill"] = fill
+            self.pending_orders[order_id]["fill_id"] = fill.get("fill_id")
         self._processed_fill_keys.append(legacy)
         self._processed_fill_payloads[identity] = {"payload": payload, "status": "confirmed"}
         if len(self._processed_fill_keys) > 10000:
@@ -516,8 +616,19 @@ class StrategyCInstrument:
         if identity in self._processed_fill_payloads:
             prev = self._processed_fill_payloads[identity]
             if prev.get("payload") != payload:
+                self._record_incident(category="conflicting_fill_identity", event_identity=identity,
+                                      order_id=f.order_id, fill_id=f.fill_id, parent_id=parent, symbol=f.symbol,
+                                      expected=prev.get("payload"), received=payload, resolution_status='rejected')
                 return {"status": "rejected", "reason": "conflicting_fill_identity", "identity": identity}
             return None
+        ok, vreason, details = self._validate_fill_candidate(
+            order_id=f.order_id, fill_id=f.fill_id, bar=bar, side=f.side, qty=f.signed_qty_delta, price=f.price,
+            symbol=f.symbol, parent_id=parent, source='sim')
+        if not ok:
+            self._record_incident(category=vreason or "invalid_fill", event_identity=identity,
+                                  order_id=f.order_id, fill_id=f.fill_id, parent_id=parent, symbol=f.symbol,
+                                  expected=(details or {}).get('expected'), received=payload, resolution_status='rejected')
+            return {"status": "rejected", "reason": vreason, "identity": identity, "details": details}
         if f.order_id in self.pending_orders:
             self.pending_orders[f.order_id]["status"] = "confirmed"
             self.pending_orders[f.order_id]["fill_id"] = f.fill_id

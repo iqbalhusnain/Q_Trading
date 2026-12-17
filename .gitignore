@@ -23,3 +23,15 @@ Thumbs.db
 
 # Backtest outputs
 reports/
+
+# Paper trading operational DB/runtime artifacts (3C)
+results/paper_trading_3c/*.sqlite
+results/paper_trading_3c/*.db
+results/paper_trading_3c/*.db-wal
+results/paper_trading_3c/*.db-shm
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+paper_trading_runtime/
+

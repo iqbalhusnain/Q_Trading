@@ -56,19 +56,22 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 - Next: 3C (SQLite persistence/OMS/ledger). Do not start MT5 integration/dashboard.
 
 
-## 3C.1 - Fill correctness repairs and SQLite schema (PARTIAL)
-- Status: IN PROGRESS (3C.1 code repairs committed locally/pending push in this session; SQLite schema not started)
-- Completed in engine/tests:
-  - Canonical fill identity shared by confirmation paths (`account_run_id + symbol + parent_id + order_id + fill_id`) with payload conflict detection (`conflicting_fill_identity`).
-  - `on_fill`/`_confirm_sim_fill` idempotency aligned; duplicate identical fill is no-op; conflicting payload rejected.
-  - Replaced bogus `test_rejected_entry_leaves_no_position` with deterministic rejection fixture (asserts rejection recorded, no position, no parent, no cash/fee change, pending resolved, subsequent entry possible).
-  - Added interrupted-flip recovery handling: if reversal close already confirmed but momentum not, flip resumes momentum without double-close/duplicate fills (`tests/test_paper_3c1.py`).
-- Tests: `tests/test_paper_3c1.py`, updated `tests/test_paper_3b1_repairs.py` pass; targeted parity/portfolio/verifier regressions pass.
-- NOT DONE (resume here for 3C.1/3C.2):
-  1. Add explicit accounting-incident recording for conflicting/unknown fill events (persistent, not only return value).
-  2. Implement SQLite schema+migrations (`src/qtrading/paper/database.py`, `migrations.py`) per 3C spec (WAL, busy timeout, single-writer, schema versioning, required tables).
-  3. Build persistent USD account/OMS/ledger/portfolio/valuation/reconciliation/recovery/backup modules.
-  4. Create `scripts/check_paper_account.py` (independent verifier, no production accounting imports), `scripts/replay_paper_account.py`, `scripts/backup_paper_account.py`.
-  5. Run historical portfolio parity into isolated SQLite DB and compare daily equity/cash paths to `results/portfolio_2c/c_daily.csv` and fills to `c_fills_usd.csv`.
-  6. Add crash-recovery subprocess checkpoint tests, corruption tests, backup/restore tests; write 3C docs and `results/paper_trading_3c/` evidence.
-- Safety: do not start MT5 integration/dashboard/Windows launchers/prospective observation; no broker order submission.
+## 3C.1 - Fill correctness repairs and SQLite schema (COMPLETE)
+- Status: COMPLETE (3C.1 only; 3C.2+ not started)
+- Engine fill-safety fixes (`src/qtrading/paper/strategy_c.py`):
+  - Canonical fill identity (`account_run_id + symbol + parent_id + order_id + fill_id`) with payload comparison.
+  - `on_fill` / `_confirm_sim_fill` validate both paths consistently: identical confirmed fill = duplicate no-op; existing identity + different payload = rejected conflict; unknown order rejected; previously rejected order cannot accept fill; completed order cannot receive new fill ID (full-fill-only); wrong symbol/parent/direction/quantity rejected; invalid/nonfinite/nonpositive price rejected; confirmation must match valid pending order.
+  - Rejected confirmations record in-memory incidents and never mutate financial state / never insert confirmed fills.
+  - Interrupted flip recovery: if reversal close already confirmed but momentum not, resumes momentum once (no double close / no duplicate momentum).
+- Tests strengthened:
+  - `tests/test_paper_3b1_repairs.py::test_rejected_entry_leaves_no_position` deterministic rejection fixture (rejection recorded, no position/parent/cash/fee mutation, pending resolved, subsequent entry possible).
+  - `tests/test_paper_3c1.py` strengthened: exact interrupted-flip recovery (`len(mom)==1`, `got_ids==ref_ids`) compares execution bars/prices/quantities/order IDs/fill IDs/parent fields/returns/final financial state; added synthetic interruption fixture (no private historical data) continuing via public event interface.
+- SQLite foundation (`src/qtrading/paper/database.py`, `src/qtrading/paper/migrations.py`, `PAPER_DATABASE_SPEC.md`):
+  - stdlib `sqlite3` + `pathlib`; versioned migrations (schema v1); WAL, `synchronous=FULL`, FK enforcement per connection, busy timeout.
+  - Tables: schema_migrations, db_metadata, account_runs, account_config, instruments, market_observations, signals, strategy_states, parent_trades, pending_actions, orders, fills, positions, cash_ledger, fx_observations, position_marks, daily_equity, accounting_incidents, processed_events, reconciliation_results, application_heartbeats, writer_locks.
+  - Unique durable fill identity `(account_run_id,symbol,parent_id,order_id,fill_id)` + one confirmed fill per simulated order.
+  - Environment isolation (SYNTHETIC_TEST/HISTORICAL_REPLAY/PROSPECTIVE_PAPER), account-run isolation, single-writer lock with stale-lock recovery.
+  - Durable incidents recorded for unknown/conflicting/rejected/invalid confirmation paths; rejected invalid fills not inserted as confirmed fills; duplicate processed events harmless after restart.
+- Tests added: `tests/test_paper_database.py`, `tests/test_paper_fill_persistence.py` (real temp file-backed SQLite DBs; includes separate-process single-writer contention and unexpected-termination writer-lock recovery; duplicate after restart; integrity checks).
+- NOT DONE (resume at 3C.2): persistent USD account/OMS/ledger/portfolio/valuation/reconciliation, independent account verifier (`scripts/check_paper_account.py`), historical portfolio replay into isolated SQLite DB + parity vs `results/portfolio_2c/*`, crash-recovery subprocess checkpoints, backup/restore automation, 3C.3-3C.5 docs/evidence.
+- Safety: no MT5 integration/dashboard/launchers/prospective observation; no broker order submission; DB/WAL/SHM/private runtime artifacts gitignored.
