@@ -1,0 +1,21 @@
+{
+  "mandatory_fixture": {
+    "cash_after": 100000.0,
+    "unrealized_usd_after": -1.9999999999997797,
+    "equity_after_usd": 99998.0,
+    "equity_status": "complete"
+  },
+  "second_instrument_included": {
+    "cash_after": 100000.0,
+    "unrealized_usd_after": -2.3749999999997384,
+    "equity_after_usd": 99997.625,
+    "equity_status": "complete"
+  },
+  "parent_preserved": {
+    "original_entry_bar": 1,
+    "original_entry_ts_utc": "2020-01-01T00:00:00Z",
+    "original_direction": "long",
+    "final_exit_bar": 2,
+    "state": "CLOSED"
+  }
+}

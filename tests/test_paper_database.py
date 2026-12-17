@@ -26,7 +26,7 @@ def _mkdb(tmp_path, name='t.db', env='SYNTHETIC_TEST'):
 def test_fresh_database_creation(tmp_path):
     p, conn = _mkdb(tmp_path)
     assert p.exists()
-    assert get_schema_version(conn) == 2
+    assert get_schema_version(conn) == 3
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     for t in ['schema_migrations','account_runs','account_config','instruments','market_observations','signals','strategy_states','parent_trades','pending_actions','orders','fills','positions','cash_ledger','fx_observations','position_marks','daily_equity','accounting_incidents','processed_events','reconciliation_results','application_heartbeats','writer_locks','db_metadata']:
         assert t in tables
@@ -40,7 +40,7 @@ def test_repeated_initialization_without_data_loss(tmp_path):
     stage_order(conn, account_run_id='run1', order_id='O1', symbol='EURUSD', side='buy', qty=1.0, bar=1, parent_id=1, action='entry')
     close_database(conn)
     conn2 = initialize_database(p, 'SYNTHETIC_TEST')
-    assert get_schema_version(conn2) == 2
+    assert get_schema_version(conn2) == 3
     n = conn2.execute("SELECT COUNT(*) FROM orders WHERE account_run_id='run1'").fetchone()[0]
     assert n == 1
     close_database(conn2)
@@ -51,9 +51,9 @@ def test_migration_idempotency(tmp_path):
     v1 = get_schema_version(conn)
     v2 = apply_migrations(conn)
     v3 = apply_migrations(conn)
-    assert v1 == v2 == v3 == 2
+    assert v1 == v2 == v3 == 3
     rows = conn.execute("SELECT version FROM schema_migrations").fetchall()
-    assert [r[0] for r in rows] == [1, 2]
+    assert [r[0] for r in rows] == [1, 2, 3]
     close_database(conn)
 
 
@@ -79,9 +79,9 @@ def test_failed_migration_rollback(tmp_path):
 
 def test_schema_version_verification(tmp_path):
     p, conn = _mkdb(tmp_path)
-    assert get_schema_version(conn) == 2
+    assert get_schema_version(conn) == 3
     row = conn.execute("SELECT value FROM db_metadata WHERE key='schema_version'").fetchone()
-    assert row[0] == '2'
+    assert row[0] == '3'
     close_database(conn)
 
 

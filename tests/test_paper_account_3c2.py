@@ -25,7 +25,7 @@ def _db(tmp_path, name='acct.db'):
 
 def test_schema_v2_migration(tmp_path):
     p, conn = _db(tmp_path)
-    assert get_schema_version(conn) == 2
+    assert get_schema_version(conn) == 3
     cols = {r[1] for r in conn.execute("PRAGMA table_info(fills)").fetchall()}
     assert {'local_order_id','execution_ts_utc','fees_usd','multiplier','quote_to_usd_rate','realized_pnl_usd'}.issubset(cols)
     close_database(conn)

@@ -1,7 +1,7 @@
 """Versioned SQLite migrations for paper trading (3C.1)."""
 from __future__ import annotations
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (1, "initial_3c1_schema", r"""
@@ -314,5 +314,44 @@ MIGRATIONS: list[tuple[int, str, str]] = [
     ALTER TABLE parent_trades ADD COLUMN local_parent_id INTEGER;
     ALTER TABLE parent_trades ADD COLUMN opened_at_utc TEXT;
     ALTER TABLE parent_trades ADD COLUMN closed_at_utc TEXT;
+    """),
+    (3, "accounting_3c2a", r"""
+    ALTER TABLE position_marks ADD COLUMN symbol_bid REAL;
+    ALTER TABLE position_marks ADD COLUMN symbol_ask REAL;
+    ALTER TABLE position_marks ADD COLUMN liquidation_mark REAL;
+    ALTER TABLE position_marks ADD COLUMN position_quantity REAL;
+    ALTER TABLE position_marks ADD COLUMN avg_entry_price REAL;
+    ALTER TABLE position_marks ADD COLUMN multiplier REAL;
+    ALTER TABLE position_marks ADD COLUMN quote_currency TEXT;
+    ALTER TABLE position_marks ADD COLUMN quote_to_usd_rate REAL;
+    ALTER TABLE position_marks ADD COLUMN fx_source_symbol TEXT;
+    ALTER TABLE position_marks ADD COLUMN fx_source_price REAL;
+    ALTER TABLE position_marks ADD COLUMN fx_source_ts TEXT;
+    ALTER TABLE position_marks ADD COLUMN instrument_obs_ts TEXT;
+    ALTER TABLE position_marks ADD COLUMN valuation_ts_utc TEXT;
+    ALTER TABLE position_marks ADD COLUMN valuation_purpose TEXT;
+
+    ALTER TABLE parent_trades ADD COLUMN original_direction TEXT;
+    ALTER TABLE parent_trades ADD COLUMN original_entry_bar INTEGER;
+    ALTER TABLE parent_trades ADD COLUMN original_entry_ts_utc TEXT;
+    ALTER TABLE parent_trades ADD COLUMN original_allocated_usd REAL;
+    ALTER TABLE parent_trades ADD COLUMN original_scheduled_exit_bar INTEGER;
+    ALTER TABLE parent_trades ADD COLUMN signal_bar INTEGER;
+    ALTER TABLE parent_trades ADD COLUMN flip_decision_bar INTEGER;
+    ALTER TABLE parent_trades ADD COLUMN flip_execution_bar INTEGER;
+    ALTER TABLE parent_trades ADD COLUMN momentum_entry_bar INTEGER;
+    ALTER TABLE parent_trades ADD COLUMN momentum_qty REAL;
+    ALTER TABLE parent_trades ADD COLUMN realized_reversal_pnl_usd REAL;
+    ALTER TABLE parent_trades ADD COLUMN momentum_pnl_usd REAL;
+    ALTER TABLE parent_trades ADD COLUMN total_fees_usd REAL;
+    ALTER TABLE parent_trades ADD COLUMN final_exit_bar INTEGER;
+    ALTER TABLE parent_trades ADD COLUMN final_exit_ts_utc TEXT;
+    ALTER TABLE parent_trades ADD COLUMN final_status TEXT;
+    ALTER TABLE parent_trades ADD COLUMN total_return_usd REAL;
+
+    ALTER TABLE fills ADD COLUMN fx_source_symbol TEXT;
+    ALTER TABLE fills ADD COLUMN fx_source_price REAL;
+    ALTER TABLE fills ADD COLUMN fx_source_ts TEXT;
+    ALTER TABLE fills ADD COLUMN fx_direction TEXT;
     """),
 ]

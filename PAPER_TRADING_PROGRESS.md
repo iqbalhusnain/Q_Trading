@@ -88,3 +88,29 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 esults/paper_trading_3c2/synthetic_demo_summary.json.
 - NOT DONE (resume at 3C.2 completion / 3C.3): full 28-instrument StrategyC->persistent portfolio coordinator integration, full required 34-case deterministic matrix, end-to-end synthetic portfolio demo with all required instruments/flip/restart table, full historical replay into SQLite, independent account verifier, backup/restore, corruption suite, 3C.3+ deliverables.
 - Safety: no MT5/dashboard/launchers/prospective activation; no broker order submission.
+
+## 2026-04-08 - Assignment 3C.2A (accounting correctness corrections, partial)
+
+Baseline: 6878f30a2a1e71f916fa431528581f28b2f3171d (3C.2 partial).
+
+### Corrections implemented
+- Defect 1 (post-fill equity): apply_fill computes equity_after = cash_after + sum(unrealized_usd_all_open_positions) using execution-time bid/ask for filled symbol and contemporaneous marks for other open positions (liquidation-side valuation). Risk-increasing fills rejected when valuation incomplete (equity_after=None, status stored); risk-reducing fills may proceed but do not substitute cash for equity.
+- Defect 2 (position marks): record_daily_valuation persists instrument bid/ask/liquidation mark, qty, avg entry, multiplier, quote currency, quote-to-USD rate, FX source symbol/price/timestamp, instrument obs timestamp, valuation timestamp/purpose, unrealized P&L. Repeated same valuation event/purpose deduped.
+- Defect 3 (parent lifecycle): parent_trades upsert preserves original entry/lifecycle fields; explicit lifecycle columns added (schema v3). Flip/restart/final-exit updates do not overwrite original entry metadata.
+- Defect 4 (authoritative FX validation): record_fill canonical identity includes FX rate/source/ts/direction + financial fields; future FX observations rejected; conflicting FX redelivery rejected + incident recorded; legacy schema-v2 rows compared by common keys.
+- Defect 5 (rollback consistency): apply_fill/record_daily_valuation use snapshot + explicit outer BEGIN/COMMIT/ROLLBACK + reload-on-failure so in-memory object matches DB after rollback.
+
+### Evidence / tests
+- New: tests/test_paper_account_3c2a.py (10 passed).
+- Targeted regression: tests/test_paper_database.py tests/test_paper_fill_persistence.py tests/test_paper_3c1.py tests/test_paper_3b1_repairs.py tests/test_paper_account_3c2.py tests/test_paper_account_3c2a.py = 54 passed, 2 warnings.
+- Full repo suite: 271 passed, 2 warnings (python -m pytest -q, 2026-04-08).
+- Evidence: results/paper_trading_3c2a/evidence_summary.json.
+
+### Limitations (3C.2A)
+- Only 1 deterministic DB fault-injection point exercised (cash-ledger trigger) proving rollback object/DB consistency; assignment requested 8 specific injection points - incomplete.
+- No failed-before pre-fix artifact captured; passing-after evidence only.
+- 3C.2 still incomplete overall (no StrategyC->portfolio coordinator, no 34-case matrix, no full synthetic demo table, no historical replay/verifier/backup automation).
+- No MT5/dashboard/launchers/prospective activation.
+
+### Next step
+- Complete remaining 3C.2A fault-injection matrix if required, then proceed to 3C.2 coordinator/integration (not started).

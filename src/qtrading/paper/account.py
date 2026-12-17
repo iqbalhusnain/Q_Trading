@@ -154,6 +154,57 @@ class PortfolioAccount:
             }, sort_keys=True), utc_now()),
         )
 
+    def _snapshot_state(self) -> dict[str, Any]:
+        return {
+            "cash_usd": self.cash_usd,
+            "realized_pnl_usd": self.realized_pnl_usd,
+            "fees_usd": self.fees_usd,
+            "peak_equity_usd": self.peak_equity_usd,
+            "max_drawdown_usd": self.max_drawdown_usd,
+            "positions": {k: Position(**vars(v)) for k, v in self.positions.items()},
+            "sleeves": {k: Sleeve(**vars(v)) for k, v in self.sleeves.items()},
+        }
+
+    def _restore_snapshot(self, snap: dict[str, Any]) -> None:
+        self.cash_usd = snap["cash_usd"]
+        self.realized_pnl_usd = snap["realized_pnl_usd"]
+        self.fees_usd = snap["fees_usd"]
+        self.peak_equity_usd = snap["peak_equity_usd"]
+        self.max_drawdown_usd = snap["max_drawdown_usd"]
+        self.positions = {k: Position(**vars(v)) for k, v in snap["positions"].items()}
+        self.sleeves = {k: Sleeve(**vars(v)) for k, v in snap["sleeves"].items()}
+
+    def _compute_equity_after(self, *, cash_after: float, staged_positions: dict[str, Position], symbol: str,
+                              bid: float | None, ask: float | None, quote_to_usd_rate: float,
+                              valuation_marks: dict[str, dict[str, Any]] | None, valuation_date: str | None,
+                              execution_ts_utc: str | None, fallback_price: float | None = None) -> tuple[float | None, str, float | None]:
+        # include unrealized for ALL open positions. Use execution-time bid/ask for current symbol.
+        unreal_total = 0.0
+        for sym, pos in staged_positions.items():
+            if abs(pos.quantity) == 0:
+                continue
+            if sym == symbol:
+                # use execution-time bid/ask when provided; fallback to execution price for legacy callers
+                b = fallback_price if bid is None else bid
+                a = fallback_price if ask is None else ask
+                if b is None or a is None:
+                    return None, "incomplete_missing_current_bid_ask", None
+                mark = liquidation_mark(signed_qty=pos.quantity, bid=_f(b, positive=True, name='bid'), ask=_f(a, positive=True, name='ask'))
+                rate = _f(quote_to_usd_rate, positive=True, name='quote_to_usd_rate')
+                unreal_total += mark_position_usd(signed_qty=pos.quantity, avg_entry_price=pos.avg_entry_price, mark_price=mark,
+                                                  multiplier=pos.multiplier, quote_to_usd_rate=rate)
+            else:
+                if not valuation_marks or sym not in valuation_marks:
+                    return None, "incomplete_missing_other_position_mark", None
+                m = valuation_marks[sym]
+                mbid = _f(m.get('bid'), positive=True, name='bid')
+                mask = _f(m.get('ask'), positive=True, name='ask')
+                mark = liquidation_mark(signed_qty=pos.quantity, bid=mbid, ask=mask)
+                rate = _f(m.get('quote_to_usd_rate', 1.0), positive=True, name='quote_to_usd_rate')
+                unreal_total += mark_position_usd(signed_qty=pos.quantity, avg_entry_price=pos.avg_entry_price, mark_price=mark,
+                                                  multiplier=pos.multiplier, quote_to_usd_rate=rate)
+        return float(cash_after + unreal_total), "complete", float(unreal_total)
+
     # ---------- valuation / accounting ----------
     def unrealized_usd(self, *, marks: dict[str, dict[str, Any]], date: str, mode: str = "mark") -> tuple[float, float, float, list[dict[str, Any]]]:
         unreal = 0.0
@@ -179,7 +230,7 @@ class PortfolioAccount:
             n = pos.quantity * mark * pos.multiplier * fx.rate
             unreal += u; gross += g; net += n
             details.append({"symbol": sym, "qty": pos.quantity, "avg_entry_price": pos.avg_entry_price, "mark": mark,
-                            "multiplier": pos.multiplier, "quote_to_usd_rate": fx.rate, "unrealized_usd": u,
+                            "bid": bid, "ask": ask, "multiplier": pos.multiplier, "quote_to_usd_rate": fx.rate, "unrealized_usd": u,
                             "gross_usd": g, "net_usd": n, "fx": fx.__dict__})
         return unreal, gross, net, details
 
@@ -217,7 +268,9 @@ class PortfolioAccount:
                    multiplier: float, quote_to_usd_rate: float, fx_source: dict[str, Any], event_identity: str,
                    reason: str = "", is_entry: bool = False, is_exit: bool = False, is_flip_close: bool = False,
                    is_flip_open: bool = False, initial_allocated_usd: float | None = None,
-                   extra_ledger_entries: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                   extra_ledger_entries: list[dict[str, Any]] | None = None,
+                   bid: float | None = None, ask: float | None = None,
+                   valuation_marks: dict[str, dict[str, Any]] | None = None, valuation_date: str | None = None) -> dict[str, Any]:
         """Apply one confirmed fill atomically. Entire financial event rolls back on failure."""
         side = str(side)
         if side not in ("buy", "sell"):
@@ -229,152 +282,273 @@ class PortfolioAccount:
         signed_delta = qty if side == "buy" else -qty
         fees_usd = 0.0  # no explicit commission in frozen research; spread embedded
 
-        with transaction(self.conn):
-            # lock/reload authoritative state inside outer tx
-            self.reload()
-            ensure_instrument(self.conn, account_run_id=self.account_run_id, symbol=symbol, contract_multiplier=multiplier)
-            pos = self.positions.get(symbol) or Position(symbol=symbol, quantity=0.0, avg_entry_price=0.0, multiplier=multiplier)
-            prev_qty = pos.quantity
-            prev_avg = pos.avg_entry_price
-            realized_quote = 0.0
-            realized_usd = 0.0
+        before = self._snapshot_state()
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                # lock/reload authoritative state inside outer tx
+                self.reload()
+                ensure_instrument(self.conn, account_run_id=self.account_run_id, symbol=symbol, contract_multiplier=multiplier)
+                pos = self.positions.get(symbol) or Position(symbol=symbol, quantity=0.0, avg_entry_price=0.0, multiplier=multiplier)
+                prev_qty = pos.quantity
+                prev_avg = pos.avg_entry_price
+                realized_quote = 0.0
+                realized_usd = 0.0
 
-            # realized P&L when reducing/reversing
-            if prev_qty != 0 and ((prev_qty > 0 and signed_delta < 0) or (prev_qty < 0 and signed_delta > 0)):
-                close_qty = min(abs(prev_qty), abs(signed_delta))
-                signed_closed = close_qty if prev_qty > 0 else -close_qty
-                realized_quote = signed_closed * (price - prev_avg) * multiplier
-                realized_usd = realized_quote * quote_to_usd_rate
+                # realized P&L when reducing/reversing
+                if prev_qty != 0 and ((prev_qty > 0 and signed_delta < 0) or (prev_qty < 0 and signed_delta > 0)):
+                    close_qty = min(abs(prev_qty), abs(signed_delta))
+                    signed_closed = close_qty if prev_qty > 0 else -close_qty
+                    realized_quote = signed_closed * (price - prev_avg) * multiplier
+                    realized_usd = realized_quote * quote_to_usd_rate
 
-            new_qty = prev_qty + signed_delta
-            # avg entry update
-            if prev_qty == 0:
-                new_avg = price
-            elif (prev_qty > 0 and signed_delta > 0) or (prev_qty < 0 and signed_delta < 0):
-                # adding
-                new_avg = ((abs(prev_qty) * prev_avg) + (abs(signed_delta) * price)) / (abs(prev_qty) + abs(signed_delta))
-            elif new_qty == 0:
-                new_avg = 0.0
-            elif (prev_qty > 0 and new_qty < 0) or (prev_qty < 0 and new_qty > 0):
-                # reversal beyond flat (should not happen in Strategy C full fills)
-                new_avg = price
-            else:
-                new_avg = prev_avg
+                new_qty = prev_qty + signed_delta
+                # avg entry update
+                if prev_qty == 0:
+                    new_avg = price
+                elif (prev_qty > 0 and signed_delta > 0) or (prev_qty < 0 and signed_delta < 0):
+                    # adding
+                    new_avg = ((abs(prev_qty) * prev_avg) + (abs(signed_delta) * price)) / (abs(prev_qty) + abs(signed_delta))
+                elif new_qty == 0:
+                    new_avg = 0.0
+                elif (prev_qty > 0 and new_qty < 0) or (prev_qty < 0 and new_qty > 0):
+                    # reversal beyond flat (should not happen in Strategy C full fills)
+                    new_avg = price
+                else:
+                    new_avg = prev_avg
 
-            cash_before = self.cash_usd
-            cash_after = cash_before + realized_usd - fees_usd
-            # equity_after cannot be fully known without marks for all positions; store cash+realized effect marker
-            equity_after = cash_after  # placeholder; true equity recorded in daily mark rows
+                cash_before = self.cash_usd
+                cash_after = cash_before + realized_usd - fees_usd
 
-            # DB fill (authoritative) - nested savepoint, but same outer tx
-            fill_res = record_fill(
-                self.conn, account_run_id=self.account_run_id, symbol=symbol, parent_id=parent_id, order_id=order_id,
-                fill_id=fill_id, bar=bar, side=side, qty=signed_delta, price=price, event_identity=event_identity,
-                execution_ts_utc=execution_ts_utc, fees_usd=fees_usd, multiplier=multiplier, quote_to_usd_rate=quote_to_usd_rate,
-                realized_pnl_usd=realized_usd, cash_after_usd=cash_after, equity_after_usd=equity_after,
-                fx_source_json=fx_source, local_order_id=local_order_id,
-                payload={"reason": reason, "local_parent_id": local_parent_id, "leg": "entry" if is_entry else ("flip_close" if is_flip_close else ("flip_open" if is_flip_open else "exit"))},
-            )
-            if fill_res.get("status") == "duplicate":
-                return {"status": "duplicate", "fill": fill_res}
-            if fill_res.get("status") == "rejected":
-                return {"status": "rejected", "fill": fill_res}
+                # compute post-fill equity from cash_after + unrealized of ALL open positions
+                staged_positions = {k: Position(**vars(v)) for k, v in self.positions.items()}
+                staged_positions[symbol] = Position(symbol=symbol, quantity=new_qty, avg_entry_price=new_avg, multiplier=multiplier,
+                                                    realized_pnl_usd=pos.realized_pnl_usd + realized_usd, fees_usd=pos.fees_usd + fees_usd)
+                equity_after, equity_status, unreal_after = self._compute_equity_after(
+                    cash_after=cash_after, staged_positions=staged_positions, symbol=symbol,
+                    bid=bid, ask=ask, quote_to_usd_rate=quote_to_usd_rate, valuation_marks=valuation_marks,
+                    valuation_date=valuation_date, execution_ts_utc=execution_ts_utc, fallback_price=price,
+                )
+                is_risk_increasing = is_entry or is_flip_open
+                if equity_status != "complete" and is_risk_increasing:
+                    self.conn.execute("ROLLBACK")
+                    self.reload()
+                    return {"status": "rejected", "reason": "incomplete_valuation", "equity_status": equity_status, "equity_after_usd": None}
 
-            # apply in-memory
-            pos.quantity = new_qty
-            pos.avg_entry_price = new_avg
-            pos.multiplier = multiplier
-            pos.realized_pnl_usd += realized_usd
-            pos.fees_usd += fees_usd
-            self.positions[symbol] = pos
-            self.cash_usd = cash_after
-            self.realized_pnl_usd += realized_usd
-            self.fees_usd += fees_usd
+                # DB fill (authoritative) - nested savepoint, but same outer tx
+                fill_res = record_fill(
+                    self.conn, account_run_id=self.account_run_id, symbol=symbol, parent_id=parent_id, order_id=order_id,
+                    fill_id=fill_id, bar=bar, side=side, qty=signed_delta, price=price, event_identity=event_identity,
+                    execution_ts_utc=execution_ts_utc, fees_usd=fees_usd, multiplier=multiplier, quote_to_usd_rate=quote_to_usd_rate,
+                    realized_pnl_usd=realized_usd, cash_after_usd=cash_after, equity_after_usd=equity_after,
+                    fx_source_json=fx_source, local_order_id=local_order_id,
+                    payload={"reason": reason, "local_parent_id": local_parent_id, "leg": "entry" if is_entry else ("flip_close" if is_flip_close else ("flip_open" if is_flip_open else "exit")),
+                             "equity_status": equity_status, "unrealized_usd_after": unreal_after},
+                )
+                if fill_res.get("status") == "duplicate":
+                    self.conn.execute("ROLLBACK")
+                    self.reload()
+                    return {"status": "duplicate", "fill": fill_res}
+                if fill_res.get("status") == "rejected":
+                    self.conn.execute("ROLLBACK")
+                    self.reload()
+                    return {"status": "rejected", "fill": fill_res}
 
-            # sleeve/parent accounting
-            sleeve_key = (symbol, int(parent_id)) if parent_id is not None else None
-            if sleeve_key is not None:
-                sleeve = self.sleeves.get(sleeve_key) or Sleeve(symbol=symbol, parent_id=int(parent_id), local_parent_id=local_parent_id)
-                if initial_allocated_usd is not None and is_entry:
-                    sleeve.initial_allocated_usd = float(initial_allocated_usd)
-                if is_entry or is_flip_open:
-                    sleeve.status = "OPEN"
-                if is_exit or is_flip_close:
-                    sleeve.realized_usd += realized_usd
-                    sleeve.fees_usd += fees_usd
+                # apply in-memory (rolled back via snapshot+reload on failure)
+                pos.quantity = new_qty
+                pos.avg_entry_price = new_avg
+                pos.multiplier = multiplier
+                pos.realized_pnl_usd += realized_usd
+                pos.fees_usd += fees_usd
+                self.positions[symbol] = pos
+                self.cash_usd = cash_after
+                self.realized_pnl_usd += realized_usd
+                self.fees_usd += fees_usd
+
+                # sleeve/parent accounting
+                sleeve_key = (symbol, int(parent_id)) if parent_id is not None else None
+                if sleeve_key is not None:
+                    sleeve = self.sleeves.get(sleeve_key) or Sleeve(symbol=symbol, parent_id=int(parent_id), local_parent_id=local_parent_id)
+                    if initial_allocated_usd is not None and is_entry:
+                        sleeve.initial_allocated_usd = float(initial_allocated_usd)
+                    if is_entry or is_flip_open:
+                        sleeve.status = "OPEN"
+                    if is_exit or is_flip_close:
+                        sleeve.realized_usd += realized_usd
+                        sleeve.fees_usd += fees_usd
+                        if is_exit:
+                            sleeve.status = "CLOSED"
+                    self.sleeves[sleeve_key] = sleeve
+                    existing_parent = self.conn.execute(
+                        "SELECT * FROM parent_trades WHERE account_run_id=? AND symbol=? AND parent_id=?",
+                        (self.account_run_id, symbol, int(parent_id))).fetchone()
+                    ex_payload = json.loads(existing_parent["payload_json"] or "{}") if existing_parent else {}
+                    # preserve original immutable fields
+                    orig_entry_bar = (existing_parent["entry_bar"] if existing_parent and existing_parent["entry_bar"] is not None else (bar if is_entry else None))
+                    orig_opened_at = (existing_parent["opened_at_utc"] if existing_parent and existing_parent["opened_at_utc"] else (execution_ts_utc or utc_now() if is_entry else None))
+                    orig_direction = (ex_payload.get("original_direction") or (existing_parent["side"] if existing_parent and existing_parent["side"] else None) or (("long" if signed_delta > 0 else "short") if is_entry else None))
+                    orig_alloc = ex_payload.get("original_allocated_usd", sleeve.initial_allocated_usd)
+                    orig_sched = ex_payload.get("original_scheduled_exit_bar")
+                    signal_bar = ex_payload.get("signal_bar")
+                    flip_decision_bar = ex_payload.get("flip_decision_bar")
+                    flip_execution_bar = ex_payload.get("flip_execution_bar")
+                    momentum_entry_bar = ex_payload.get("momentum_entry_bar")
+                    momentum_qty = ex_payload.get("momentum_qty")
+                    realized_reversal = ex_payload.get("realized_reversal_pnl_usd")
+                    momentum_pnl = ex_payload.get("momentum_pnl_usd")
+                    final_exit_bar = ex_payload.get("final_exit_bar")
+                    final_exit_ts = ex_payload.get("final_exit_ts_utc")
+                    if is_flip_close:
+                        realized_reversal = float(realized_usd)
+                        flip_execution_bar = bar
+                        final_exit_bar = None
+                        final_exit_ts = None
+                    if is_flip_open:
+                        momentum_entry_bar = bar
+                        momentum_qty = abs(float(signed_delta))
                     if is_exit:
-                        sleeve.status = "CLOSED"
-                self.sleeves[sleeve_key] = sleeve
+                        final_exit_bar = bar
+                        final_exit_ts = execution_ts_utc or utc_now()
+                        if flip_execution_bar is not None and momentum_pnl is None:
+                            momentum_pnl = float(realized_usd)
+                    total_return = float(sleeve.realized_usd)
+                    payload = {
+                        "initial_allocated_usd": sleeve.initial_allocated_usd,
+                        "original_allocated_usd": orig_alloc,
+                        "realized_usd": sleeve.realized_usd,
+                        "fees_usd": sleeve.fees_usd,
+                        "local_parent_id": local_parent_id,
+                        "original_direction": orig_direction,
+                        "original_scheduled_exit_bar": orig_sched,
+                        "signal_bar": signal_bar,
+                        "flip_decision_bar": flip_decision_bar,
+                        "flip_execution_bar": flip_execution_bar,
+                        "momentum_entry_bar": momentum_entry_bar,
+                        "momentum_qty": momentum_qty,
+                        "realized_reversal_pnl_usd": realized_reversal,
+                        "momentum_pnl_usd": momentum_pnl,
+                        "total_fees_usd": sleeve.fees_usd,
+                        "final_exit_bar": final_exit_bar,
+                        "final_exit_ts_utc": final_exit_ts,
+                        "total_return_usd": total_return,
+                    }
+                    self.conn.execute(
+                        """INSERT OR REPLACE INTO parent_trades(account_run_id,symbol,parent_id,state,entry_bar,exit_bar,side,payload_json,updated_at_utc,local_parent_id,opened_at_utc,closed_at_utc,
+                               original_direction,original_entry_bar,original_entry_ts_utc,original_allocated_usd,original_scheduled_exit_bar,signal_bar,flip_decision_bar,flip_execution_bar,
+                               momentum_entry_bar,momentum_qty,realized_reversal_pnl_usd,momentum_pnl_usd,total_fees_usd,final_exit_bar,final_exit_ts_utc,final_status,total_return_usd)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (self.account_run_id, symbol, int(parent_id), sleeve.status,
+                         orig_entry_bar,
+                         final_exit_bar if is_exit else (existing_parent["exit_bar"] if existing_parent else None),
+                         orig_direction,
+                         json.dumps(payload, sort_keys=True), utc_now(), local_parent_id,
+                         orig_opened_at,
+                         final_exit_ts if is_exit else (existing_parent["closed_at_utc"] if existing_parent else None),
+                         orig_direction, orig_entry_bar, orig_opened_at, orig_alloc, orig_sched, signal_bar, flip_decision_bar, flip_execution_bar,
+                         momentum_entry_bar, momentum_qty, realized_reversal, momentum_pnl, sleeve.fees_usd, final_exit_bar, final_exit_ts,
+                         sleeve.status, total_return),
+                    )
+
+                # positions row
                 self.conn.execute(
-                    """INSERT OR REPLACE INTO parent_trades(account_run_id,symbol,parent_id,state,entry_bar,exit_bar,side,payload_json,updated_at_utc,local_parent_id,opened_at_utc,closed_at_utc)
+                    """INSERT OR REPLACE INTO positions(account_run_id,symbol,quantity,avg_entry_price,updated_at_utc,payload_json,side,realized_pnl_usd,fees_usd,multiplier)
+                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (self.account_run_id, symbol, pos.quantity, pos.avg_entry_price, utc_now(), json.dumps({"last_quote_to_usd_rate": quote_to_usd_rate}, sort_keys=True),
+                     pos.side, pos.realized_pnl_usd, pos.fees_usd, pos.multiplier),
+                )
+
+                # cash ledger (append-only)
+                event_id = event_identity or f"{self.account_run_id}|{symbol}|{order_id}|{fill_id}"
+                self.conn.execute(
+                    """INSERT INTO cash_ledger(account_run_id,ts_utc,entry_type,amount_usd,symbol,order_id,fill_id,payload_json,event_identity,realized_pnl_usd,fees_usd,balance_after_usd)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (self.account_run_id, symbol, int(parent_id), sleeve.status, bar if is_entry else None, bar if is_exit else None,
-                     ("long" if signed_delta > 0 else "short"), json.dumps({
-                         "initial_allocated_usd": sleeve.initial_allocated_usd, "realized_usd": sleeve.realized_usd,
-                         "fees_usd": sleeve.fees_usd, "local_parent_id": local_parent_id,
-                     }, sort_keys=True), utc_now(), local_parent_id, utc_now() if is_entry else None, utc_now() if is_exit else None),
+                    (self.account_run_id, execution_ts_utc or utc_now(), "fill_realized_pnl", float(realized_usd - fees_usd), symbol, order_id, fill_id,
+                     json.dumps({"reason": reason, "side": side, "qty": signed_delta, "price": price, "quote_to_usd_rate": quote_to_usd_rate, "fx_source": fx_source,
+                                 "cash_before": cash_before, "cash_after": cash_after}, sort_keys=True),
+                     event_id, float(realized_usd), float(fees_usd), float(cash_after)),
                 )
 
-            # positions row
-            self.conn.execute(
-                """INSERT OR REPLACE INTO positions(account_run_id,symbol,quantity,avg_entry_price,updated_at_utc,payload_json,side,realized_pnl_usd,fees_usd,multiplier)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                (self.account_run_id, symbol, pos.quantity, pos.avg_entry_price, utc_now(), json.dumps({"last_quote_to_usd_rate": quote_to_usd_rate}, sort_keys=True),
-                 pos.side, pos.realized_pnl_usd, pos.fees_usd, pos.multiplier),
-            )
-
-            # cash ledger (append-only)
-            event_id = event_identity or f"{self.account_run_id}|{symbol}|{order_id}|{fill_id}"
-            self.conn.execute(
-                """INSERT INTO cash_ledger(account_run_id,ts_utc,entry_type,amount_usd,symbol,order_id,fill_id,payload_json,event_identity,realized_pnl_usd,fees_usd,balance_after_usd)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (self.account_run_id, execution_ts_utc or utc_now(), "fill_realized_pnl", float(realized_usd - fees_usd), symbol, order_id, fill_id,
-                 json.dumps({"reason": reason, "side": side, "qty": signed_delta, "price": price, "quote_to_usd_rate": quote_to_usd_rate, "fx_source": fx_source,
-                             "cash_before": cash_before, "cash_after": cash_after}, sort_keys=True),
-                 event_id, float(realized_usd), float(fees_usd), float(cash_after)),
-            )
-
-            # processed event
-            self.conn.execute(
-                """INSERT OR IGNORE INTO processed_events(account_run_id,event_identity,event_type,symbol,payload_json,created_at_utc)
-                   VALUES (?,?,?,?,?,?)""",
-                (self.account_run_id, event_id, "fill_applied", symbol, json.dumps({"order_id": order_id, "fill_id": fill_id, "bar": bar}, sort_keys=True), utc_now()),
-            )
-
-            # persist account state
-            self._persist_state()
-
-        return {
-            "status": "ok", "symbol": symbol, "order_id": order_id, "fill_id": fill_id,
-            "signed_qty_delta": signed_delta, "price": price, "realized_quote_pnl": realized_quote,
-            "realized_usd_pnl": realized_usd, "cash_before_usd": cash_before, "cash_after_usd": self.cash_usd,
-            "position_qty": self.positions[symbol].quantity, "position_avg_entry": self.positions[symbol].avg_entry_price,
-            "quote_to_usd_rate": quote_to_usd_rate, "fx_source": fx_source,
-        }
-
-    def record_daily_valuation(self, *, date: str, marks: dict[str, dict[str, Any]], ts_utc: str | None = None) -> dict[str, Any]:
-        with transaction(self.conn):
-            self.reload()
-            unreal, gross, net, details = self.unrealized_usd(marks=marks, date=date, mode="mark")
-            equity = self.cash_usd + unreal
-            self.peak_equity_usd = max(self.peak_equity_usd, equity)
-            dd = self.peak_equity_usd - equity
-            self.max_drawdown_usd = max(self.max_drawdown_usd, dd)
-            self._persist_state()
-            self.conn.execute(
-                """INSERT OR REPLACE INTO daily_equity(account_run_id,trading_date,cash_usd,equity_usd,realized_pnl_usd,unrealized_pnl_usd,payload_json,created_at_utc)
-                   VALUES (?,?,?,?,?,?,?,?)""",
-                (self.account_run_id, date, self.cash_usd, equity, self.realized_pnl_usd, unreal,
-                 json.dumps({"gross_exposure_usd": gross, "net_exposure_usd": net, "n_positions": len([p for p in self.positions.values() if p.quantity!=0]),
-                             "drawdown_usd": dd, "peak_equity_usd": self.peak_equity_usd, "max_drawdown_usd": self.max_drawdown_usd}, sort_keys=True),
-                 ts_utc or utc_now()),
-            )
-            for d in details:
+                # processed event
                 self.conn.execute(
-                    """INSERT INTO position_marks(account_run_id,symbol,ts_utc,bid,ask,mark_price,unrealized_pnl_usd,payload_json)
-                       VALUES (?,?,?,?,?,?,?,?)""",
-                    (self.account_run_id, d["symbol"], ts_utc or utc_now(), d["fx"].get("source_price"), None, d["mark"], d["unrealized_usd"],
-                     json.dumps(d, sort_keys=True)),
+                    """INSERT OR IGNORE INTO processed_events(account_run_id,event_identity,event_type,symbol,payload_json,created_at_utc)
+                       VALUES (?,?,?,?,?,?)""",
+                    (self.account_run_id, event_id, "fill_applied", symbol, json.dumps({"order_id": order_id, "fill_id": fill_id, "bar": bar}, sort_keys=True), utc_now()),
                 )
-        return {"date": date, "cash_usd": self.cash_usd, "unrealized_usd": unreal, "equity_usd": equity,
-                "gross_exposure_usd": gross, "net_exposure_usd": net, "n_positions": len([p for p in self.positions.values() if p.quantity!=0])}
+
+                # persist account state
+                self._persist_state()
+                self.conn.execute("COMMIT")
+            except Exception:
+                try:
+                    self.conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+            return {
+                "status": "ok", "symbol": symbol, "order_id": order_id, "fill_id": fill_id,
+                "signed_qty_delta": signed_delta, "price": price, "realized_quote_pnl": realized_quote,
+                "realized_usd_pnl": realized_usd, "cash_before_usd": cash_before, "cash_after_usd": self.cash_usd,
+                "position_qty": self.positions[symbol].quantity, "position_avg_entry": self.positions[symbol].avg_entry_price,
+                "quote_to_usd_rate": quote_to_usd_rate, "fx_source": fx_source,
+                "equity_after_usd": equity_after, "equity_status": equity_status, "unrealized_usd_after": unreal_after,
+            }
+        except Exception:
+            self._restore_snapshot(before)
+            # ensure in-memory matches committed DB after rollback
+            try:
+                self.reload()
+            except Exception:
+                pass
+            raise
+
+    def record_daily_valuation(self, *, date: str, marks: dict[str, dict[str, Any]], ts_utc: str | None = None,
+                               valuation_purpose: str = "daily_mark", event_identity: str | None = None) -> dict[str, Any]:
+        before = self._snapshot_state()
+        try:
+            with transaction(self.conn):
+                self.reload()
+                unreal, gross, net, details = self.unrealized_usd(marks=marks, date=date, mode="mark")
+                equity = self.cash_usd + unreal
+                peak = max(self.peak_equity_usd, equity)
+                dd = peak - equity
+                max_dd = max(self.max_drawdown_usd, dd)
+                # dedupe same valuation event/day-purpose
+                self.conn.execute(
+                    "DELETE FROM position_marks WHERE account_run_id=? AND ts_utc=? AND valuation_purpose=?",
+                    (self.account_run_id, ts_utc or (date + "T00:00:00Z"), valuation_purpose),
+                )
+                self.peak_equity_usd = peak
+                self.max_drawdown_usd = max_dd
+                self._persist_state()
+                self.conn.execute(
+                    """INSERT OR REPLACE INTO daily_equity(account_run_id,trading_date,cash_usd,equity_usd,realized_pnl_usd,unrealized_pnl_usd,payload_json,created_at_utc)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (self.account_run_id, date, self.cash_usd, equity, self.realized_pnl_usd, unreal,
+                     json.dumps({"gross_exposure_usd": gross, "net_exposure_usd": net, "n_positions": len([p for p in self.positions.values() if p.quantity!=0]),
+                                 "drawdown_usd": dd, "peak_equity_usd": self.peak_equity_usd, "max_drawdown_usd": self.max_drawdown_usd,
+                                 "valuation_purpose": valuation_purpose, "event_identity": event_identity}, sort_keys=True),
+                     ts_utc or utc_now()),
+                )
+                for d in details:
+                    fx = d.get("fx", {})
+                    self.conn.execute(
+                        """INSERT INTO position_marks(account_run_id,symbol,ts_utc,bid,ask,mark_price,unrealized_pnl_usd,payload_json,
+                               symbol_bid,symbol_ask,liquidation_mark,position_quantity,avg_entry_price,multiplier,quote_currency,quote_to_usd_rate,
+                               fx_source_symbol,fx_source_price,fx_source_ts,instrument_obs_ts,valuation_ts_utc,valuation_purpose)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (self.account_run_id, d["symbol"], ts_utc or (date + "T00:00:00Z"), d["bid"], d["ask"], d["mark"], d["unrealized_usd"],
+                         json.dumps(d, sort_keys=True),
+                         d["bid"], d["ask"], d["mark"], d["qty"], d["avg_entry_price"], d["multiplier"], d["symbol"][3:], d["quote_to_usd_rate"],
+                         fx.get("source_symbol"), fx.get("source_price"), fx.get("source_date"), fx.get("observation_ts"),
+                         ts_utc or utc_now(), valuation_purpose),
+                    )
+            return {"date": date, "cash_usd": self.cash_usd, "unrealized_usd": unreal, "equity_usd": equity,
+                    "gross_exposure_usd": gross, "net_exposure_usd": net, "n_positions": len([p for p in self.positions.values() if p.quantity!=0])}
+        except Exception:
+            self._restore_snapshot(before)
+            try:
+                self.reload()
+            except Exception:
+                pass
+            raise

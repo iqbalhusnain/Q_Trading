@@ -265,7 +265,8 @@ def _validate_financial(value: Any, *, positive: bool = False) -> float:
     return v
 
 
-def _canonical_fill_payload(*, account_run_id, symbol, parent_id, order_id, fill_id, bar, execution_ts_utc, side, qty, price, fees_usd, multiplier):
+def _canonical_fill_payload(*, account_run_id, symbol, parent_id, order_id, fill_id, bar, execution_ts_utc, side, qty, price, fees_usd, multiplier,
+                            quote_to_usd_rate=None, fx_source_symbol=None, fx_source_price=None, fx_source_ts=None, fx_direction=None):
     return {
         "account_run_id": str(account_run_id),
         "symbol": str(symbol),
@@ -279,6 +280,11 @@ def _canonical_fill_payload(*, account_run_id, symbol, parent_id, order_id, fill
         "price": float(price),
         "fees_usd": float(fees_usd),
         "multiplier": float(multiplier),
+        "quote_to_usd_rate": None if quote_to_usd_rate is None else float(quote_to_usd_rate),
+        "fx_source_symbol": None if fx_source_symbol is None else str(fx_source_symbol),
+        "fx_source_price": None if fx_source_price is None else float(fx_source_price),
+        "fx_source_ts": None if fx_source_ts is None else str(fx_source_ts),
+        "fx_direction": None if fx_direction is None else str(fx_direction),
     }
 
 
@@ -305,9 +311,46 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
     if execution_ts_utc is not None:
         execution_ts_utc = str(execution_ts_utc)
     identity = f"{account_run_id}|{symbol}|{parent_id}|{order_id}|{fill_id}"
+    # normalize FX fields from fx_source_json if present
+    fx_source_symbol = None
+    fx_source_price = None
+    fx_source_ts = None
+    fx_direction = None
+    if fx_source_json:
+        fx_source_symbol = fx_source_json.get('source_symbol') or fx_source_json.get('fx_source_symbol')
+        fx_source_price = fx_source_json.get('source_price') or fx_source_json.get('fx_source_price')
+        fx_source_ts = fx_source_json.get('source_date') or fx_source_json.get('source_ts') or fx_source_json.get('fx_source_ts')
+        fx_direction = fx_source_json.get('direction') or fx_source_json.get('fx_direction')
+    if quote_to_usd_rate is not None:
+        quote_to_usd_rate = _validate_financial(quote_to_usd_rate, positive=True)
+    if fx_source_price is not None:
+        fx_source_price = _validate_financial(fx_source_price, positive=True)
+    # reject future FX observation
+    if fx_source_ts is not None and execution_ts_utc is not None:
+        try:
+            fx_s = str(fx_source_ts)
+            ex_s = str(execution_ts_utc)
+            if 'T' in fx_s and 'T' in ex_s:
+                from datetime import datetime
+                fxt = datetime.fromisoformat(fx_s.replace('Z','+00:00'))
+                ext = datetime.fromisoformat(ex_s.replace('Z','+00:00'))
+                if fxt > ext:
+                    raise ValueError('future FX observation')
+            else:
+                # date-only compare (conservative): source date must not be after execution date
+                fx_d = fx_s[:10]
+                ex_d = ex_s[:10]
+                if fx_d > ex_d:
+                    raise ValueError('future FX observation')
+        except ValueError:
+            raise
+        except Exception:
+            pass
     auth = _canonical_fill_payload(account_run_id=account_run_id, symbol=symbol, parent_id=parent_id, order_id=order_id,
                                    fill_id=fill_id, bar=bar, execution_ts_utc=execution_ts_utc, side=side, qty=qty_v,
-                                   price=price_v, fees_usd=fees_v, multiplier=mult_v)
+                                   price=price_v, fees_usd=fees_v, multiplier=mult_v,
+                                   quote_to_usd_rate=quote_to_usd_rate, fx_source_symbol=fx_source_symbol,
+                                   fx_source_price=fx_source_price, fx_source_ts=fx_source_ts, fx_direction=fx_direction)
     stored_payload = {"authoritative": auth, "meta": payload or {}}
     payload_json = json.dumps(stored_payload, sort_keys=True)
     with transaction(conn):
@@ -349,7 +392,10 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
                         "price": float(existing_payload.get("price")),
                         "fees_usd": 0.0, "multiplier": 1.0,
                     }
-                if existing_auth != auth:
+                _cmp_keys = list(existing_auth.keys()) if 'quote_to_usd_rate' not in existing_auth else list(auth.keys())
+                existing_cmp = {k: existing_auth.get(k) for k in _cmp_keys}
+                auth_cmp = {k: auth.get(k) for k in _cmp_keys}
+                if existing_cmp != auth_cmp:
                     _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
                                      order_id=order_id, fill_id=fill_id, category="conflicting_fill_identity",
                                      expected=existing_auth, received=auth, resolution_status="rejected")
@@ -410,11 +456,13 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
 
         conn.execute(
             """INSERT INTO fills(account_run_id,symbol,parent_id,order_id,fill_id,bar,side,qty,price,event_identity,payload_json,created_at_utc,
-                   local_order_id,execution_ts_utc,fees_usd,multiplier,quote_to_usd_rate,realized_pnl_usd,cash_after_usd,equity_after_usd,fx_source_json)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   local_order_id,execution_ts_utc,fees_usd,multiplier,quote_to_usd_rate,realized_pnl_usd,cash_after_usd,equity_after_usd,fx_source_json,
+                   fx_source_symbol,fx_source_price,fx_source_ts,fx_direction)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (account_run_id, symbol, parent_id, order_id, fill_id, bar, side, qty_v, price_v, event_identity or identity, payload_json, utc_now(),
              local_order_id, execution_ts_utc, fees_v, mult_v, quote_to_usd_rate, realized_pnl_usd, cash_after_usd, equity_after_usd,
-             json.dumps(fx_source_json, sort_keys=True) if fx_source_json is not None else None),
+             json.dumps(fx_source_json, sort_keys=True) if fx_source_json is not None else None,
+             fx_source_symbol, fx_source_price, fx_source_ts, fx_direction),
         )
         conn.execute("UPDATE orders SET status='CONFIRMED', confirmed_fill_id=?, confirmed_at_utc=? WHERE account_run_id=? AND order_id=?",
                      (fill_id, utc_now(), account_run_id, order_id))
