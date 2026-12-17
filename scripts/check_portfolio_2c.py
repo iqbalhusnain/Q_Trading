@@ -29,35 +29,103 @@ def load_daily(path):
     return d
 
 
-def reconstruct_from_fills(fills_path, fx_path, daily_path):
+def _load_market_for_verifier():
+    # Independent data load (no replay accounting). Uses same local D1 bars.
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from mr_alpha import load_all
+    data = load_all()
+    market = {}
+    for sym, d in data.items():
+        m = {}
+        dates = pd.to_datetime(d["dates"]).dt.strftime("%Y-%m-%d").tolist()
+        c = d["close"].astype(float); sp = d["spread"].astype(float)
+        for i, dt in enumerate(dates):
+            m[dt] = {"bid": float(c[i]), "ask": float(c[i] + sp[i]), "close": float(c[i])}
+        m["_dates"] = dates
+        market[sym] = m
+    return market
+
+
+def _market_fx_rate(market, symbol, date, mode):
+    quote = symbol[3:]
+    if quote == 'USD':
+        return 1.0, 'USD', date, 1.0, 'identity'
+    if quote in ('CAD','CHF','JPY'):
+        src, direction = f'USD{quote}', 'inverse'
+    else:
+        src, direction = f'{quote}USD', 'direct'
+    m = market.get(src, {})
+    if mode == 'mark':
+        bar = m.get(date)
+        if bar is not None and bar['close'] > 0:
+            px = bar['close']; rate=(1.0/px) if direction=='inverse' else px
+            return rate, src, date, px, direction
+        dates = m.get('_dates', [])
+        avail = [d for d in dates if d <= date]
+    else:
+        dates = m.get('_dates', [])
+        avail = [d for d in dates if d < date]
+    if avail:
+        d2 = avail[-1]; bar=m.get(d2)
+        if bar and bar['close']>0:
+            px=bar['close']; rate=(1.0/px) if direction=='inverse' else px
+            return rate, src, d2, px, direction
+    return None, src, None, None, direction
+
+
+def _fx_from_export(fx_rows, symbol, date, mode):
+    # prefer exact mode, else any; last wins
+    key = (symbol, date, mode)
+    if key in fx_rows:
+        return fx_rows[key]
+    key2 = (symbol, date, None)
+    if key2 in fx_rows:
+        return fx_rows[key2]
+    # fall back to any mode for symbol/date
+    for (s,d,m),v in fx_rows.items():
+        if s==symbol and d==date:
+            return v
+    return None
+
+
+def reconstruct_from_fills(fills_path, fx_path, daily_path, market=None):
     fills = pd.read_csv(fills_path)
     fx = pd.read_csv(fx_path)
     daily = load_daily(daily_path)
-    # fx lookup: (symbol,date) -> rate (last wins; carried rows included)
-    fx_map = {}
+    # fx lookup: (symbol,date,mode) -> rate (last wins)
+    fx_rows = {}
     for r in fx.itertuples():
-        fx_map[(r.symbol, str(r.date))] = float(r.rate)
-    # also allow USD identity
-    cash = START_EQUITY
-    positions = {}  # (symbol,parent) -> {qty, avg, mult}
-    rec = []
+        mode = getattr(r, "mode", None)
+        if isinstance(mode, float) and math.isnan(mode):
+            mode = None
+        fx_rows[(r.symbol, str(r.date), mode)] = float(r.rate)
+        fx_rows[(r.symbol, str(r.date), None)] = float(r.rate)
+
+    if market is None:
+        market = _load_market_for_verifier()
+
+    cash2 = START_EQUITY
+    positions = {}  # (symbol,parent) -> {qty, avg, mult, symbol, last_bar}
     fills_by_date = {}
     for r in fills.itertuples():
         fills_by_date.setdefault(str(r.date), []).append(r)
-    # we need mark prices from fills? no - use daily equity/mark not stored per position.
-    # Instead reconstruct equity using exported fill state: cash_after and unrealized_after are exported.
-    # Independent check 1: recompute realized_usd and cash progression from fills alone.
-    cash2 = START_EQUITY
+
     realized_total = 0.0
     fee_total = 0.0
+    # replay fills in file order (already ordered) to reconstruct positions/cash
     for r in fills.itertuples():
-        rate = fx_map.get((r.symbol, str(r.date)))
+        mode = getattr(r, "fx_mode", None)
+        if isinstance(mode, float) and math.isnan(mode):
+            mode = None
+        if mode is None:
+            mode = "decision" if str(r.leg) in ("entry","flip_open") else "mark"
+        rate = _fx_from_export(fx_rows, r.symbol, str(r.date), mode)
         if rate is None:
             if str(r.symbol).endswith("USD"):
                 rate = 1.0
             else:
-                raise AssertionError(f"missing fx for {r.symbol} {r.date}")
-        # recompute realized
+                raise AssertionError(f"missing fx for {r.symbol} {r.date} mode={mode}")
         key = (r.symbol, int(r.parent))
         pos = positions.get(key)
         prev_qty = pos["qty"] if pos else 0.0
@@ -73,7 +141,6 @@ def reconstruct_from_fills(fills_path, fx_path, daily_path):
             realized_quote = (closing * (px - avg) if prev_qty > 0 else closing * (avg - px)) * mult
         realized_usd = realized_quote * rate
         fee_usd = fee_q * rate
-        # avg update
         if abs(new_qty) < 1e-12:
             avg_new = 0.0
         elif prev_qty == 0 or (prev_qty > 0) != (new_qty > 0):
@@ -88,44 +155,84 @@ def reconstruct_from_fills(fills_path, fx_path, daily_path):
         if abs(new_qty) < 1e-12:
             positions.pop(key, None)
         else:
-            positions[key] = {"qty": new_qty, "avg": avg_new, "mult": mult, "symbol": r.symbol}
-        # checks per fill
+            positions[key] = {"qty": new_qty, "avg": avg_new, "mult": mult, "symbol": r.symbol,
+                              "last_bar": market.get(r.symbol, {}).get(str(r.date))}
         if abs(realized_usd - float(r.realized_usd)) > 1e-6:
             raise AssertionError(f"realized_usd mismatch {r.symbol} {r.parent} {r.leg} {realized_usd} {r.realized_usd}")
         if abs(cash2 - float(r.cash_after)) > 1e-4:
             raise AssertionError(f"cash mismatch {r.symbol} {r.parent} {r.leg} {cash2} {r.cash_after}")
-        rec.append({"date": str(r.date), "cash": cash2, "equity_after": float(r.equity_after), "unrealized_after": float(r.unrealized_after)})
-    # equity recomputation: cash2 + unrealized_after(last fill of day) must match daily equity
-    # build last fill per day
-    last_fill_by_day = {}
-    for row in rec:
-        last_fill_by_day[row["date"]] = row
-    # also daily may have no fills
+
+    # Independent full daily equity reconstruction from positions + prices + FX rates (mark mode)
+    # Rebuild day-by-day from fills.
+    cash_d = START_EQUITY
+    pos_d = {}
+    fill_idx = 0
+    fill_list = list(fills.itertuples())
+    fills_grouped = {}
+    for r in fill_list:
+        fills_grouped.setdefault(str(r.date), []).append(r)
     max_abs = 0.0
     max_day = None
-    prev_equity = START_EQUITY
-    prev_unreal = 0.0
-    for r in daily.itertuples():
-        date = str(r.date)
-        if date in last_fill_by_day:
-            # equity_after from last fill on that date should equal cash_after + unrealized_after
-            lf = last_fill_by_day[date]
-            eq_from_fill = lf["cash"] + lf["unrealized_after"]
-            err = abs(eq_from_fill - float(r.equity_usd))
-            # but daily also includes mark-to-market after fills; if no position changed after last fill, should match
-            # allow small tolerance for mark timing (positions carried forward use same marks)
-            if err > max_abs:
-                max_abs = err
-                max_day = date
-        else:
-            # no fills: equity should be cash + carried unrealized; but we don't have per-position marks here
-            # check cash continuity: cash unchanged
-            pass
-    # stronger check: final equity = start + sum(realized_usd) - sum(fee_usd) (all flat at end)
+    daily_map = {str(r.date): float(r.equity_usd) for r in daily.itertuples()}
+    for rday in daily.itertuples():
+        date = str(rday.date)
+        # apply fills for date in order
+        for r in fills_grouped.get(date, []):
+            mode = getattr(r, "fx_mode", None)
+            if isinstance(mode, float) and math.isnan(mode):
+                mode = None
+            if mode is None:
+                mode = "decision" if str(r.leg) in ("entry","flip_open") else "mark"
+            rate = _fx_from_export(fx_rows, r.symbol, date, mode)
+            key = (r.symbol, int(r.parent))
+            pos = pos_d.get(key)
+            prev_qty = pos["qty"] if pos else 0.0
+            avg = pos["avg"] if pos else 0.0
+            qty = float(r.qty); px=float(r.price); mult=float(r.multiplier); fee_q=float(r.fee_quote)
+            new_qty = prev_qty + qty
+            realized_quote = 0.0
+            if prev_qty != 0 and ((prev_qty > 0) != (new_qty > 0) or abs(new_qty) < abs(prev_qty)):
+                closing = min(abs(prev_qty), abs(qty))
+                realized_quote = (closing * (px - avg) if prev_qty > 0 else closing * (avg - px)) * mult
+            cash_d = cash_d + realized_quote * rate - fee_q * rate
+            if abs(new_qty) < 1e-12:
+                avg_new = 0.0
+            elif prev_qty == 0 or (prev_qty > 0) != (new_qty > 0):
+                avg_new = px
+            elif abs(new_qty) > abs(prev_qty):
+                avg_new = (avg * abs(prev_qty) + px * abs(qty)) / abs(new_qty)
+            else:
+                avg_new = avg
+            if abs(new_qty) < 1e-12:
+                pos_d.pop(key, None)
+            else:
+                pos_d[key] = {"qty": new_qty, "avg": avg_new, "mult": mult, "symbol": r.symbol,
+                              "last_bar": market.get(r.symbol, {}).get(date)}
+        # mark to market
+        unreal = 0.0
+        for ppos in pos_d.values():
+            sym = ppos["symbol"]
+            bar = market.get(sym, {}).get(date) or ppos.get("last_bar")
+            if bar is None:
+                continue
+            ppos["last_bar"] = bar
+            rate_m = _fx_from_export(fx_rows, sym, date, "mark")
+            if rate_m is None:
+                # compute from market (independent) - same-date close mark
+                rate_m, _, _, _, _ = _market_fx_rate(market, sym, date, "mark")
+            if rate_m is None:
+                rate_m = _fx_from_export(fx_rows, sym, date, None)
+            if rate_m is None:
+                raise AssertionError(f"missing mark fx {sym} {date}")
+            mark_px = bar["bid"] if ppos["qty"] > 0 else bar["ask"]
+            unreal += ppos["qty"] * (mark_px - ppos["avg"]) * ppos["mult"] * rate_m
+        eq = cash_d + unreal
+        err = abs(eq - float(rday.equity_usd))
+        if err > max_abs:
+            max_abs = err
+            max_day = date
+
     final_equity = cash2
-    if positions:
-        # not flat
-        final_equity = cash2 + sum(0 for _ in positions)  # should not happen
     return {
         "cash_final": cash2,
         "realized_total": realized_total,

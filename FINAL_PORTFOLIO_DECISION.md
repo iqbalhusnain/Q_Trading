@@ -1,99 +1,90 @@
-# 2C Final Portfolio Decision
+# 2C Final Portfolio Decision (Causal FX Correction)
 
-**Commit:** `10df3c8` (this assignment; built on verified A/B/C commit `29c8c1263cb7f4eae1a6f3b365c0f12a6872e395`)
-**Protocol (frozen before portfolio results):** `docs/PORTFOLIO_PROTOCOL_2C.md` (committed before replay)
-**Scope:** one primary portfolio configuration per strategy (A/B/C). No optimization, no alternative weights, no new variants.
+**Baseline corrected:** `27203c6` (same-session closes incorrectly used for opening FX/equity sizing)  
+**Frozen protocol:** `docs/PORTFOLIO_PROTOCOL_2C.md` (frozen at `2fdd251`; thresholds/rules unchanged by this correction)  
+**Verified execution ledger source:** `29c8c12` lineage (`results/strategy_execution_v2/`)  
+**Scope:** one primary portfolio configuration per strategy (A/B/C). No optimization, no alternative weights, no new variants. Full historical sample previously examined (not OOS).
 
-## 1. Experiment (frozen)
+## 1. What was corrected (causal)
 
-- 28 D1 instruments, verified A/B/C ledgers as execution schedule.
-- $100,000 USD starting equity; 1/28 equity allocation per new entry; idle cash earns 0%.
-- 1.0x gross-exposure limit on new orders.
-- Identical sizing/capital rules across A/B/C. Signals/holding/exits/costs frozen.
-- Shared-open exits processed before entries; simultaneous entries sized from one common equity snapshot (symbol/signal ordering deterministic).
-- C flip close before momentum open; momentum leg sized from original position post-close sleeve USD value.
-- Calendar: union of local D1 histories, 1971-01-03 to 2026-12-08 (15,912 days, 15,911 return days; 55.93-year span).
-- FX conversion: actual historical decision-time-available same-date close rates from local D1 data (USD identity; USD-base inverse; cross via USDQUOTE/QUOTEUSD). Rates/direction/timestamp/source logged per observation.
-- Marks: long at bid, short at ask; flat days included. Fractional units allowed (no broker contract metadata). Financing/swaps assumed 0 USD (no swap history in local data).
+`27203c6` converted/sized openings using same-date D1 close FX/marks. This descendant rerun corrects that look-ahead:
+- **Decision-time / sizing / entry FX:** previous available D1 close strictly before fill/decision date (no same-session close).
+- **Entry equity/gross-exposure snapshot:** uses previous available bars/FX (causal), not same-session closes.
+- **End-of-day mark FX/prices:** same-date D1 close/bid/ask marks for mark-to-market valuation (unchanged in role; now explicitly separated from decision-time FX).
+- Exits/cash realization use the fill's FX observation logged at execution (mark mode on the fill date; fills themselves are frozen verified ledger prices/times).
+- Frozen 2C thresholds/rules unchanged.
 
-## 2. Verification (PASS)
+## 2. Acceptance evidence
 
-Standalone verifier (`scripts/check_portfolio_2c.py`, no MT5 / no production accounting imports) reconstructs each account from exported fills + FX observations:
+### Evidence 1 - same-day close perturbation does not affect openings
+Test: `tests/test_portfolio_2c.py::test_same_day_close_fx_asset_change_does_not_affect_opening_quantities` (PASS).
 
-| Strategy | Final equity (reconstructed) | Max daily fill-vs-daily equity discrepancy | Daily cash+unreal==equity mismatches | Open positions at end |
-|---|---:|---:|---:|---:|
-| A | $105,489.167438 | 2.91e-11 USD (1999-02-04) | 0 | 0 |
-| B | $106,767.120533 | 2.91e-11 USD (2008-11-14) | 0 | 0 |
-| C | $112,002.065117 | 7.28e-11 USD (2007-10-08) | 0 | 0 |
+Method: ran Strategy A replay twice; second run changed only same-day closing FX source closes (USDCAD/USDJPY/USDCHF) and asset closes/asks (AUDCAD/AUDUSD/NZDJPY) on 2025-04-06 (a 6-entry simultaneous day). No prior-day bars changed.
 
-Hand checks (independent arithmetic, matched exported rows):
-- **Non-USD cross (EURCHF, 1997-07-22, buy):** USDCHF close 1.4855 => CHF->USD rate 0.673174015483 (inverse), qty 3353.888571, realized 0 on entry. Matches export.
-- **Metal (XAUUSD, 2016-03-01, sell):** USD-quote rate 1.0, qty -2.989512104 @ 1240.256, realized 0 on entry. Matches export.
-- **Simultaneous entry (1997-10-22, AUDCAD+AUDUSD):** one common equity snapshot $100,593.923429; 1/28 sleeve $3,592.640122; AUDCAD qty 5073.247 (rate 0.719011 CAD/USD, ask 0.9849); AUDUSD qty 5067.193 (rate 1.0, ask 0.7090). Matches export.
-- **C flip (AUDCAD signal 1207):** entry buy 5395.088 @0.9443 (rate 0.704027); flip_close sell @0.9080 (rate 0.698178) realized quote -195.841707, USD -136.732371, sleeve after close $3,449.991083; flip_open short qty 5442.094 sized from post-close sleeve/rate/price; exit buy @0.9236 (rate 0.699056) realized quote -84.896681, USD -59.347535; net -$196.079906. Matches export.
+Result: all fills before 2025-04-06 are identical (qty/price/realized_usd/cash_after/fx_rate). All opening quantities/fills/realized USD cash flows on 2025-04-06 are identical. End-of-day mark equity on 2025-04-06 differs (> $1) as expected because same-day marks changed. This proves decision-time sizing/FX is not using same-session closes.
 
-Corruption test: bad FX rate and bad fill realized_usd are both detected by the verifier (PASS).
+### Evidence 2 - independent full daily equity reconstruction
+Verifier: `scripts/check_portfolio_2c.py` (standalone; no MT5, no production accounting imports). It reconstructs every day's equity independently from exported fills + exported FX observations + local D1 position prices/marks (including days without fills), then compares to exported daily equity.
 
-Constraint log: **0 skipped fills** for all strategies (gross-limit/no-sleeve never triggered). FX carried-forward observations: A 55, B 46, C 55 (29/23/29 unique dates), affecting 4 fills per strategy (0.46%/0.41%/0.33% of fills); carried rows are logged in `*_fx.csv` with `carried=true`.
+Result (all days, including no-fill days): daily cash+unrealized==equity identity mismatches = 0 for A/B/C.
 
-Material limitations (quantified): no swap/financing history (financing assumed $0; effect unknown but positions average 20 D1 bars and gross exposure is low, ~2.0% avg of equity); fractional units assumed (no lot rounding); local D1 MT5-export history (not broker statement). None affected fill execution or accounting reconstruction; financing assumption is an unmodelled cost/risk.
+| Strategy | Final equity (reconstructed) | Max daily equity reconciliation error | Max-error day | Daily identity mismatches | Open positions |
+|---|---:|---:|---:|---:|---:|
+| A | $105,574.406976 | 7.28e-11 USD | 2025-03-09 | 0 | 0 |
+| B | $106,828.804690 | 2.91e-11 USD | 1998-10-08 | 0 | 0 |
+| C | $112,090.914676 | 4.37e-11 USD | 1998-10-27 | 0 | 0 |
 
-## 3. Portfolio results (one table)
+Corruption test: bad FX rate and bad fill realized_usd both detected (PASS).
+
+Hand checks (causal rerun, matched):
+- Non-USD cross: EURCHF 1997-07-22 buy, USDCHF prev-close source 1997-07-21 close 1.4845 => CHF->USD 0.673627 (inverse), qty 3314.155920, realized 0.
+- Metal: XAUUSD 2016-03-01 sell, USD rate 1.0, qty -2.906030 @ 1240.256, realized 0.
+- Simultaneous entry: 1997-10-22 AUDCAD+AUDUSD common pre-entry equity snapshot $99,511.954906 (1/28 sleeve $3,553.998390); AUDCAD qty 5021.570 (prev USDCAD 1.3916 => CAD/USD 0.718597); AUDUSD qty 5012.692 (rate 1.0). Same snapshot for both.
+- C flip (AUDCAD signal 1207): entry buy 5422.328 @0.9443 (decision FX prev USDCAD 1.4277, 0.700427); flip_close sell @0.9080 (mark FX 1.4323, 0.698178) realized -$137.423, sleeve after close $3,448.978; flip_open sell 5408.590 sized from post-close sleeve / (price*mult*decision FX 0.702297 from prev 1.4239); exit buy @0.9236 (mark FX 1.4305) realized -$58.982; net -$196.405.
+
+## 3. Corrected A/B/C results (causal)
 
 | Metric | A hold | B early exit | C flip |
 |---|---:|---:|---:|
-| Ending equity ($) | 105,489.17 | 106,767.12 | 112,002.07 |
-| Net profit ($) | 5,489.17 | 6,767.12 | 12,002.07 |
-| CAGR | 0.0847% | 0.1038% | 0.1797% |
-| Annualized vol | 0.763% | 0.643% | 0.483% |
-| Max drawdown ($) | -7,015.37 | -5,890.12 | -1,501.82 |
-| Max drawdown (%) | -6.76% | -5.67% | -1.46% |
-| Daily ES95 (%) | -0.0916% | -0.0767% | -0.0648% |
-| Daily ES95 ($) | -93.43 | -78.47 | -67.75 |
-| Worst month | 2008-10 (-4.565%) | 2008-10 (-3.677%) | 2015-06 (-0.532%) |
-| Avg gross exposure ($) | 2,034.71 | 1,686.80 | 2,070.54 |
+| Ending equity ($) | 105,574.41 | 106,828.80 | 112,090.91 |
+| Net profit ($) | 5,574.41 | 6,828.80 | 12,090.91 |
+| CAGR | 0.0860% | 0.1047% | 0.1809% |
+| Annualized vol | 0.762% | 0.646% | 0.485% |
+| Max drawdown ($) | -6,972.67 | -5,905.12 | -1,485.19 |
+| Max drawdown (%) | -6.71% | -5.69% | -1.44% |
+| Daily ES95 (%) | -0.0915% | -0.0768% | -0.0649% |
+| Daily ES95 ($) | -93.42 | -78.63 | -67.83 |
+| Worst month | 2008-10 (-4.525%) | 2008-10 (-3.667%) | 2015-06 (-0.530%) |
+| Avg gross exposure ($) | 2,036.01 | 1,688.76 | 2,072.48 |
 | % days invested | 26.33% | 23.51% | 26.33% |
-| Turnover (gross notional / avg equity) | 31.66 | 35.17 | 43.49 |
+| Turnover (gross notional / avg equity) | 31.68 | 35.18 | 43.50 |
 | Execution costs ($, explicit fees) | 0.00 | 0.00 | 0.00 |
 | Fills / skipped | 878 / 0 | 976 / 0 | 1204 / 0 |
 
-Definitions (frozen): daily return = equity_t/equity_{t-1}-1 on calendar days; CAGR = (ending/start)^(252/return_days)-1 (252-day convention; 15,911 return days); ann vol = stdev(daily returns)*sqrt(252); max DD = min(equity-running peak), % of running peak; daily ES95 = mean of daily returns <= 5th percentile (historical non-parametric); ES95 $ = mean dollar change on ES days; turnover = sum(|fill notional USD|)/avg equity; % days invested = days gross exposure > 0.
+## 4. C criterion-by-criterion verdict (frozen rule at 2fdd251)
 
-Annual/cumulative evidence: `results/portfolio_2c/annual_returns.csv`, `results/portfolio_2c/equity_curve.png`. Key points: A ends 2025 at $107,636 then falls to $105,489 by 2026-12-08 (2026 return -1.99%); B similar but ends $106,767 (-0.09% in 2026); C ends $112,002 (+1.43% in 2026). A/B worst year 2008 (-5.00% / -4.32%); C worst year -0.32% (2011) and 2008 only -0.05%.
+Frozen C rule (2fdd251): C requires **net > 0**, **net >= A + $1,000**, **net >= B + $1,000**, **max DD not worse than A by >10% relative**. No material unresolved accounting/data issue.
 
-## 4. Economic questions
+| Criterion | Threshold | C result | Verdict |
+|---|---|---:|---|
+| Net profit > 0 | > $0 | $12,090.91 | PASS |
+| Net >= A + $1,000 | >= $6,574.41 | $12,090.91 (margin +$6,516.51 over A) | PASS |
+| Net >= B + $1,000 | >= $7,828.80 | $12,090.91 (margin +$5,262.11 over B) | PASS |
+| Max DD not worse than A by >10% relative | C DD% >= A DD% * 1.10 (i.e. not more negative than -7.386%) | C -1.441% vs A -6.715% (78.5% smaller, better) | PASS |
+| Material unresolved accounting/data issue | none | max daily equity recon error <=7.28e-11 USD; 0 identity mismatches; 0 skipped fills; corruption tests PASS | PASS (no issue) |
 
-**A (baseline, after costs, long idle capital):** Net +$5,489 over 55.93 years ($98/year, 0.085% CAGR) on $100k. Gross exposure averaged only $2,035 (2.0% of equity); invested 26.3% of days (avg gross when invested $7,727, 7.55% of equity). Most capital was idle cash; the edge is too small to matter economically after unmodelled financing/slippage uncertainty.
+**C frozen-rule verdict: PASS (all frozen C criteria satisfied).**
 
-**B (early exit):** Max DD improved by $1,125 (16.0% relative, $7,015 -> $5,890) and daily ES95 improved by 16.0% (-$93.43 -> -$78.47). It retained 123% of A net profit (+$1,278 more) but absolute return remains tiny (0.104% CAGR). Average gross exposure fell 17.1% ($2,035 -> $1,687) and days invested fell (26.33% -> 23.51%). **Comparison cannot cleanly distinguish timing skill from reduced exposure:** B carries less risk partly because it is flat more often; the DD/ES improvement is confounded with lower exposure.
+## 5. Context / caveats (do not override frozen rule)
 
-**C (flip):** Net +$12,002 vs A +$5,489 (+$6,513) and vs B +$6,767 (+$5,235). Realized-P&L differences (fixed-ledger): C-A +$6,513, C-B +$5,235. Named three-opportunity contribution (fixed-ledger attribution, **not** a simulated alternative equity path):
-
-| Opportunity | A net USD | B net USD | C net USD | C-A | C-B |
-|---|---:|---:|---:|---:|---:|
-| XAGUSD 3680 (2026-01-01) | -1,712.09 | -71.43 | +1,546.37 | +3,258.46 | +1,617.80 |
-| XAGUSD 3651 (2025-11-28) | -842.26 | -116.84 | +572.73 | +1,415.00 | +689.57 |
-| AUDJPY 4453 (2008-09-29) | -886.16 | -93.36 | +679.03 | +1,565.19 | +772.40 |
-| **Named total** | **-3,440.51** | **-281.63** | **+2,798.13** | **+6,238.64** | **+3,079.77** |
-| Total ledger difference |  |  |  | +6,512.90 | +5,234.94 |
-| **Residual (total - named)** |  |  |  | **+274.26** | **+2,155.18** |
-
-C's outperformance over A is almost entirely the three named trades (+$6,239 of +$6,513; residual +$274). Over B, the three named trades explain +$3,080 of +$5,235 (residual +$2,155). This concentration means C's portfolio result is dominated by a few extreme events in the already-examined historical sample.
-
-## 5. Decision (against frozen criteria)
-
-Frozen thresholds (from protocol): A needs net>0, CAGR>=2.0%, max DD<=20%, ES95 no worse than -1.0%, no material unresolved accounting/data issue. B needs net>0, DD improved >=20% or ES95 improved >=15% relative while retaining >=75% of A net profit and CAGR>=1.0%. C needs net>0, net >=A+$1,000 and >=B+$1,000, max DD not worse than A by >10% relative.
-
-| Strategy | Decision | Rationale |
-|---|---|---|
-| **A** | **ARCHIVE** | Net positive but CAGR 0.085% << 2.0% threshold ($98/year on $100k; fails by ~24x). DD/ES within limits but economically negligible. |
-| **B** | **ARCHIVE** | Net positive and retains profit; DD/ES improvement (16.0%/16.0%) borderline vs 20%/15% but CAGR 0.104% << 1.0% threshold. Also confounded by lower exposure. |
-| **C** | **ARCHIVE** | Beats A/B by >$1,000 and DD is better; but CAGR 0.180% << 2.0% absolute economic threshold, and C-A advantage (+$6,239 of +$6,513) is concentrated in 3 named extreme trades in the already-examined sample. Not a robust prospective edge. |
-
-No material unresolved accounting/data issue prevents the decision; the financing-assumption limitation is quantified and does not make any strategy close to the economic threshold.
+- A/B do **not** pass their frozen absolute economic thresholds (A CAGR 0.086% << 2.0%; B CAGR 0.105% << 1.0%; B DD/ES improvement 15.3%/15.8% borderline but CAGR fails). A/B remain ARCHIVE by their frozen criteria.
+- C's absolute economics remain small (0.181% CAGR on $100k over 55.9 years; avg gross exposure ~$2,072, 26.3% days invested).
+- C outperformance is concentrated: named 3 opportunities contribute C-A +$6,226.43 of +$6,516.51 (residual +$290.07) and C-B +$3,079.58 of +$5,262.11 (residual +$2,182.53) on a fixed-ledger attribution (not simulated alternative path). Full sample was previously examined (not OOS).
+- Financing/swaps assumed $0 (no swap history; limitation quantified). Fractional units allowed. Local D1 MT5-export histories.
 
 ## 6. Final verdict
 
-**All strategies: ARCHIVE.** No strategy is frozen for prospective paper observation.
+**C (flip): PASS on frozen 2C rule at 2fdd251 (criterion-by-criterion above).**  
+**A/B: ARCHIVE by their frozen criteria.**
 
-The mean-reversion execution research (A/B/C) is mechanically verified, but portfolio-level economics on $100k are negligible (0.08–0.18% CAGR) with most capital idle and C's apparent lift concentrated in three historical extreme events. This closes the 2C assignment; no further historical research assignment is launched automatically.
+Historical study ends with this verdict. (Per frozen protocol the project decision is rule-based; C meets its frozen rule but concentration/OOS caveats above remain material context for any next-step decision.)

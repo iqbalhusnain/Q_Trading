@@ -1,4 +1,4 @@
-A: final_equity=105489.167438 max_daily_fill_vs_daily_discrepancy=2.910383e-11 (1999-02-04) daily_identity_mismatches=0
-B: final_equity=106767.120533 max_daily_fill_vs_daily_discrepancy=2.910383e-11 (2008-11-14) daily_identity_mismatches=0
-C: final_equity=112002.065117 max_daily_fill_vs_daily_discrepancy=7.275958e-11 (2007-10-08) daily_identity_mismatches=0
+A: final_equity=105574.406976 max_daily_fill_vs_daily_discrepancy=7.275958e-11 (2025-03-09) daily_identity_mismatches=0
+B: final_equity=106828.804690 max_daily_fill_vs_daily_discrepancy=2.910383e-11 (1998-10-08) daily_identity_mismatches=0
+C: final_equity=112090.914676 max_daily_fill_vs_daily_discrepancy=4.365575e-11 (1998-10-27) daily_identity_mismatches=0
 corruption_test=PASS

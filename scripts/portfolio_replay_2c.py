@@ -34,7 +34,7 @@ def build_market(data):
     calendar = set()
     for sym, d in data.items():
         m = {}
-        dates = pd.to_datetime(d["dates"]).dt.strftime("%Y-%m-%d")
+        dates = pd.to_datetime(d["dates"]).dt.strftime("%Y-%m-%d").tolist()
         c = d["close"].astype(float)
         sp = d["spread"].astype(float)
         for i, dt in enumerate(dates):
@@ -42,16 +42,33 @@ def build_market(data):
             ask = float(c[i] + sp[i])
             m[dt] = {"bid": bid, "ask": ask, "spread": float(sp[i]), "close": bid}
             calendar.add(dt)
+        m["_dates"] = dates
         market[sym] = m
     return market, sorted(calendar)
 
 
-def fx_rate(symbol, date, market, fx_obs, carried):
+def _prev_available_date(market_sym, date):
+    # strictly previous available bar date (decision-time / causal)
+    dates = market_sym.get("_dates")
+    if dates is None:
+        return None
+    # bisect
+    import bisect
+    j = bisect.bisect_left(dates, date) - 1
+    if j >= 0:
+        return dates[j]
+    return None
+
+
+def fx_rate(symbol, date, market, fx_obs, carried, mode="decision"):
+    """mode='decision': use previous available close (causal; no same-session close).
+    mode='mark': use same-date close for end-of-day valuation.
+    """
     quote = symbol[3:]
     if quote == "USD":
         obs = {"date": date, "symbol": symbol, "quote": quote, "rate": 1.0,
                "source_symbol": "USD", "source_date": date, "source_close": 1.0,
-               "direction": "identity", "carried": False}
+               "direction": "identity", "carried": False, "mode": mode}
         fx_obs.append(obs)
         return 1.0, obs
     if quote in ("CAD", "CHF", "JPY"):
@@ -59,36 +76,57 @@ def fx_rate(symbol, date, market, fx_obs, carried):
     else:
         candidates = [(f"{quote}USD", "direct")]
     for src, direction in candidates:
-        bar = market.get(src, {}).get(date)
-        if bar is not None and bar["close"] > 0:
-            px = bar["close"]
-            rate = (1.0 / px) if direction == "inverse" else px
-            obs = {"date": date, "symbol": symbol, "quote": quote, "rate": rate,
-                   "source_symbol": src, "source_date": date, "source_close": px,
-                   "direction": direction, "carried": False}
-            fx_obs.append(obs)
-            carried[(symbol, quote)] = obs
-            return rate, obs
-    key = (symbol, quote)
+        m = market.get(src)
+        if m is None:
+            continue
+        if mode == "mark":
+            bar = m.get(date)
+            if bar is not None and bar["close"] > 0:
+                px = bar["close"]
+                rate = (1.0 / px) if direction == "inverse" else px
+                obs = {"date": date, "symbol": symbol, "quote": quote, "rate": rate,
+                       "source_symbol": src, "source_date": date, "source_close": px,
+                       "direction": direction, "carried": False, "mode": mode}
+                fx_obs.append(obs)
+                return rate, obs
+        # decision mode: strictly previous available close
+        prev_dt = _prev_available_date(m, date)
+        if prev_dt is not None:
+            bar = m.get(prev_dt)
+            if bar is not None and bar["close"] > 0:
+                px = bar["close"]
+                rate = (1.0 / px) if direction == "inverse" else px
+                obs = {"date": date, "symbol": symbol, "quote": quote, "rate": rate,
+                       "source_symbol": src, "source_date": prev_dt, "source_close": px,
+                       "direction": direction, "carried": False, "mode": mode}
+                fx_obs.append(obs)
+                carried[(symbol, quote, mode)] = obs
+                return rate, obs
+    key = (symbol, quote, mode)
     if key in carried:
         prev = carried[key]
         obs = {**prev, "date": date, "carried": True}
         fx_obs.append(obs)
         return prev["rate"], obs
+    # fallback: last available <= date-1 (decision) or <=date (mark)
     for src, direction in candidates:
         m = market.get(src, {})
-        avail = [d for d in m.keys() if d <= date]
+        dates = m.get("_dates", [])
+        if mode == "mark":
+            avail = [d for d in dates if d <= date]
+        else:
+            avail = [d for d in dates if d < date]
         if avail:
-            d2 = max(avail)
+            d2 = avail[-1]
             px = m[d2]["close"]
             rate = (1.0 / px) if direction == "inverse" else px
             obs = {"date": date, "symbol": symbol, "quote": quote, "rate": rate,
                    "source_symbol": src, "source_date": d2, "source_close": px,
-                   "direction": direction, "carried": True}
+                   "direction": direction, "carried": True, "mode": mode}
             fx_obs.append(obs)
             carried[key] = obs
             return rate, obs
-    raise ValueError(f"No FX conversion for {symbol} on {date}")
+    raise ValueError(f"No FX conversion for {symbol} on {date} mode={mode}")
 
 
 def build_events(strategy, fills_df, parents_df):
@@ -129,20 +167,28 @@ def replay_strategy(strategy, fills_df, parents_df, market, calendar):
     for e in events:
         by_date.setdefault(e["date"], []).append(e)
 
-    def mtm(date):
+    def mtm(date, fx_mode="mark", update_last=True):
         unreal = 0.0
         gross = 0.0
         net = 0.0
         for pos in positions.values():
             sym = pos["symbol"]
-            bar = market.get(sym, {}).get(date)
-            rate, _ = fx_rate(sym, date, market, fx_obs, carried)
+            mkt = market.get(sym, {})
+            if fx_mode == "decision":
+                # causal valuation: use previous available bar, not same-session close
+                prev_dt = _prev_available_date(mkt, date)
+                bar = mkt.get(prev_dt) if prev_dt else pos.get("last_bar")
+            else:
+                bar = mkt.get(date)
+                if bar is None:
+                    bar = pos.get("last_bar")
+                elif update_last:
+                    pos["last_bar"] = bar
+            rate, _ = fx_rate(sym, date, market, fx_obs, carried, mode=fx_mode)
             if bar is None:
                 bar = pos.get("last_bar")
                 if bar is None:
                     continue
-            else:
-                pos["last_bar"] = bar
             mark_px = bar["bid"] if pos["qty"] > 0 else bar["ask"]
             u = pos["qty"] * (mark_px - pos["avg_price"]) * pos["multiplier"] * rate
             g = abs(pos["qty"]) * mark_px * pos["multiplier"] * rate
@@ -164,7 +210,8 @@ def replay_strategy(strategy, fills_df, parents_df, market, calendar):
                 cash = row["cash_after"]
 
         if entries:
-            unreal, gross, _ = mtm(date)
+            # CAUSAL: sizing/equity snapshot uses prior available FX/marks (no same-session close)
+            unreal, gross, _ = mtm(date, fx_mode="decision", update_last=False)
             eq_snapshot = cash + unreal
             gross_before = gross
             for e in entries:
@@ -175,7 +222,7 @@ def replay_strategy(strategy, fills_df, parents_df, market, calendar):
                     cash = row["cash_after"]
                     gross_before = row["gross_exposure_usd"]
 
-        unreal, gross, net = mtm(date)
+        unreal, gross, net = mtm(date, fx_mode="mark", update_last=True)
         daily_rows.append({
             "strategy": strategy, "date": date, "cash_usd": cash,
             "unrealized_usd": unreal, "equity_usd": cash + unreal,
@@ -189,7 +236,8 @@ def replay_strategy(strategy, fills_df, parents_df, market, calendar):
 def _process_fill(e, date, equity_snapshot, strategy, cash, positions, sleeves,
                   market, fx_obs, carried, fill_rows, skipped, mode, gross_before=None):
     key = (e["symbol"], e["parent"])
-    rate, fx = fx_rate(e["symbol"], date, market, fx_obs, carried)
+    fx_mode = "decision" if mode == "entry" else "mark"
+    rate, fx = fx_rate(e["symbol"], date, market, fx_obs, carried, mode=fx_mode)
     px = float(e["price"])
     mult = float(e["multiplier"])
     fee_q = float(e["fees_quote"])
@@ -264,7 +312,7 @@ def _process_fill(e, date, equity_snapshot, strategy, cash, positions, sleeves,
         bar = market.get(sym, {}).get(date) or p.get("last_bar")
         if bar is None:
             continue
-        rate_k, _ = fx_rate(sym, date, market, fx_obs, carried)
+        rate_k, _ = fx_rate(sym, date, market, fx_obs, carried, mode="mark")
         mark_px = bar["bid"] if p["qty"] > 0 else bar["ask"]
         unreal += p["qty"] * (mark_px - p["avg_price"]) * p["multiplier"] * rate_k
         gross += abs(p["qty"]) * mark_px * p["multiplier"] * rate_k
@@ -279,7 +327,7 @@ def _process_fill(e, date, equity_snapshot, strategy, cash, positions, sleeves,
         "multiplier": mult, "fee_quote": fee_q, "fee_usd": fee_usd,
         "fx_rate_quote_to_usd": rate, "fx_source": fx["source_symbol"],
         "fx_source_date": fx["source_date"], "fx_source_close": fx["source_close"],
-        "fx_direction": fx["direction"], "fx_carried": fx["carried"],
+        "fx_direction": fx["direction"], "fx_carried": fx["carried"], "fx_mode": fx.get("mode"),
         "realized_quote": realized_quote, "realized_usd": realized_usd,
         "cash_after": cash, "unrealized_after": unreal, "equity_after": equity_after,
         "gross_exposure_usd": gross, "position_qty_after": pos_after_qty, "reason": e["reason"],
