@@ -40,9 +40,9 @@ from this replay is out-of-sample evidence.
   Marks are distinguished from fills in output (`event_type=mark` vs `fill`).
 - **FX conversion (actual historical, decision-time-available; causal correction)**: P&L and
   notionals are converted to USD using historical D1 close rates from local data.
-  **Decision-time / sizing / entry FX uses the previous available D1 close strictly before the fill/decision date (no same-session close).**
+  **Decision-time / sizing / fill FX (entries and exits, including flip closes) uses the previous available D1 close strictly before the fill/decision date (no same-session close).**
   **End-of-day mark FX uses the same-date D1 close for mark-to-market valuation.**
-  *(Correction note: 27203c6 used same-session closes for opening FX/equity sizing; this descendant rerun corrects that look-ahead. Frozen 2C thresholds/rules unchanged.)*
+  *(Correction note: 27203c6 used same-session closes for opening FX/equity sizing; a descendant rerun fixed openings but still used same-day close FX for exits. This rerun corrects both: all fill cashflows/sizing use previous-close FX; marks remain same-day. Frozen 2C thresholds/rules unchanged.)*
   - USD-quote symbols (AUDUSD/EURUSD/GBPUSD/NZDUSD/XAGUSD/XAUUSD): quote USD = 1.
   - USD-base symbols (USDCAD/USDCHF/USDJPY): quote->USD = 1 / USDQUOTE close.
   - Crosses: quote->USD via USDQUOTE close when available (USDCHF/USDCAD/USDJPY),

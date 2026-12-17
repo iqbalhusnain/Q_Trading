@@ -236,7 +236,9 @@ def replay_strategy(strategy, fills_df, parents_df, market, calendar):
 def _process_fill(e, date, equity_snapshot, strategy, cash, positions, sleeves,
                   market, fx_obs, carried, fill_rows, skipped, mode, gross_before=None):
     key = (e["symbol"], e["parent"])
-    fx_mode = "decision" if mode == "entry" else "mark"
+    # Causal: all fills execute at decision time (open/bar) so use previous available FX close.
+    # Mark-to-market valuation uses same-date close separately.
+    fx_mode = "decision"
     rate, fx = fx_rate(e["symbol"], date, market, fx_obs, carried, mode=fx_mode)
     px = float(e["price"])
     mult = float(e["multiplier"])

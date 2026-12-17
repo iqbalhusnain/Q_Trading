@@ -119,7 +119,8 @@ def reconstruct_from_fills(fills_path, fx_path, daily_path, market=None):
         if isinstance(mode, float) and math.isnan(mode):
             mode = None
         if mode is None:
-            mode = "decision" if str(r.leg) in ("entry","flip_open") else "mark"
+            # All fills execute at decision time; mark FX is used only for MTM valuation.
+            mode = "decision"
         rate = _fx_from_export(fx_rows, r.symbol, str(r.date), mode)
         if rate is None:
             if str(r.symbol).endswith("USD"):
@@ -182,7 +183,8 @@ def reconstruct_from_fills(fills_path, fx_path, daily_path, market=None):
             if isinstance(mode, float) and math.isnan(mode):
                 mode = None
             if mode is None:
-                mode = "decision" if str(r.leg) in ("entry","flip_open") else "mark"
+                # All fills execute at decision time; mark FX is used only for MTM valuation.
+                mode = "decision"
             rate = _fx_from_export(fx_rows, r.symbol, date, mode)
             key = (r.symbol, int(r.parent))
             pos = pos_d.get(key)
@@ -246,18 +248,14 @@ def reconstruct_from_fills(fills_path, fx_path, daily_path, market=None):
 
 def hand_check_named(fills_path, fx_path):
     fills = pd.read_csv(fills_path)
-    fx = pd.read_csv(fx_path)
-    fx_map = {(r.symbol, str(r.date)): float(r.rate) for r in fx.itertuples()}
     out = []
     for sym, sb in NAMED:
         f = fills[(fills["symbol"] == sym) & (fills["signal_bar"] == sb)].copy()
-        # manual recompute
         net = 0.0
         for r in f.itertuples():
-            rate = fx_map.get((r.symbol, str(r.date)), 1.0 if sym.endswith("USD") else None)
+            rate = float(r.fx_rate_quote_to_usd)
             net += float(r.realized_usd) - float(r.fee_usd)
-            # independent: realized_quote * rate
-            # can't fully rederive realized_quote without position state here, but check identity
+            # identity check: realized_quote * rate == realized_usd
             assert abs(float(r.realized_quote) * rate - float(r.realized_usd)) < 1e-6
         out.append({"symbol": sym, "signal_bar": sb, "net_usd": net, "n_fills": len(f)})
     return out

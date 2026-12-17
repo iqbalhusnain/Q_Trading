@@ -7,11 +7,11 @@
 
 ## 1. What was corrected (causal)
 
-`27203c6` converted/sized openings using same-date D1 close FX/marks. This descendant rerun corrects that look-ahead:
-- **Decision-time / sizing / entry FX:** previous available D1 close strictly before fill/decision date (no same-session close).
+`27203c6` converted/sized openings using same-date D1 close FX/marks. `19e44c2` corrected opening/sizing FX but still used same-day closing FX for exits. This descendant rerun corrects both:
+- **Decision-time / sizing / fill FX (entries and exits, including flip closes):** previous available D1 close strictly before fill/decision date (no same-session close).
 - **Entry equity/gross-exposure snapshot:** uses previous available bars/FX (causal), not same-session closes.
-- **End-of-day mark FX/prices:** same-date D1 close/bid/ask marks for mark-to-market valuation (unchanged in role; now explicitly separated from decision-time FX).
-- Exits/cash realization use the fill's FX observation logged at execution (mark mode on the fill date; fills themselves are frozen verified ledger prices/times).
+- **End-of-day mark FX/prices:** same-date D1 close/bid/ask marks for mark-to-market valuation (unchanged in role; explicitly separated from decision-time FX).
+- Fill prices/times remain the frozen verified execution ledger (`29c8c12` lineage); only USD FX conversion timing is corrected.
 - Frozen 2C thresholds/rules unchanged.
 
 ## 2. Acceptance evidence
@@ -30,9 +30,9 @@ Result (all days, including no-fill days): daily cash+unrealized==equity identit
 
 | Strategy | Final equity (reconstructed) | Max daily equity reconciliation error | Max-error day | Daily identity mismatches | Open positions |
 |---|---:|---:|---:|---:|---:|
-| A | $105,574.406976 | 7.28e-11 USD | 2025-03-09 | 0 | 0 |
-| B | $106,828.804690 | 2.91e-11 USD | 1998-10-08 | 0 | 0 |
-| C | $112,090.914676 | 4.37e-11 USD | 1998-10-27 | 0 | 0 |
+| A | $105,632.330325 | 7.28e-11 USD | 2013-04-10 | 0 | 0 |
+| B | $106,853.041911 | 8.73e-11 USD | 2024-07-19 | 0 | 0 |
+| C | $112,109.618059 | 5.82e-11 USD | 2025-04-28 | 0 | 0 |
 
 Corruption test: bad FX rate and bad fill realized_usd both detected (PASS).
 
@@ -46,16 +46,16 @@ Hand checks (causal rerun, matched):
 
 | Metric | A hold | B early exit | C flip |
 |---|---:|---:|---:|
-| Ending equity ($) | 105,574.41 | 106,828.80 | 112,090.91 |
-| Net profit ($) | 5,574.41 | 6,828.80 | 12,090.91 |
-| CAGR | 0.0860% | 0.1047% | 0.1809% |
-| Annualized vol | 0.762% | 0.646% | 0.485% |
-| Max drawdown ($) | -6,972.67 | -5,905.12 | -1,485.19 |
-| Max drawdown (%) | -6.71% | -5.69% | -1.44% |
+| Ending equity ($) | 105,632.33 | 106,853.04 | 112,109.62 |
+| Net profit ($) | 5,632.33 | 6,853.04 | 12,109.62 |
+| CAGR | 0.0868% | 0.1050% | 0.1812% |
+| Annualized vol | 0.761% | 0.646% | 0.485% |
+| Max drawdown ($) | -6,939.03 | -5,891.31 | -1,488.93 |
+| Max drawdown (%) | -6.68% | -5.67% | -1.44% |
 | Daily ES95 (%) | -0.0915% | -0.0768% | -0.0649% |
-| Daily ES95 ($) | -93.42 | -78.63 | -67.83 |
-| Worst month | 2008-10 (-4.525%) | 2008-10 (-3.667%) | 2015-06 (-0.530%) |
-| Avg gross exposure ($) | 2,036.01 | 1,688.76 | 2,072.48 |
+| Daily ES95 ($) | -93.41 | -78.61 | -67.82 |
+| Worst month | 2008-10 (-4.490%) | 2008-10 (-3.656%) | 2015-06 (-0.530%) |
+| Avg gross exposure ($) | 2,036.86 | 1,689.13 | 2,072.84 |
 | % days invested | 26.33% | 23.51% | 26.33% |
 | Turnover (gross notional / avg equity) | 31.68 | 35.18 | 43.50 |
 | Execution costs ($, explicit fees) | 0.00 | 0.00 | 0.00 |
@@ -67,19 +67,19 @@ Frozen C rule (2fdd251): C requires **net > 0**, **net >= A + $1,000**, **net >=
 
 | Criterion | Threshold | C result | Verdict |
 |---|---|---:|---|
-| Net profit > 0 | > $0 | $12,090.91 | PASS |
-| Net >= A + $1,000 | >= $6,574.41 | $12,090.91 (margin +$6,516.51 over A) | PASS |
-| Net >= B + $1,000 | >= $7,828.80 | $12,090.91 (margin +$5,262.11 over B) | PASS |
-| Max DD not worse than A by >10% relative | C DD% >= A DD% * 1.10 (i.e. not more negative than -7.386%) | C -1.441% vs A -6.715% (78.5% smaller, better) | PASS |
-| Material unresolved accounting/data issue | none | max daily equity recon error <=7.28e-11 USD; 0 identity mismatches; 0 skipped fills; corruption tests PASS | PASS (no issue) |
+| Net profit > 0 | > $0 | $12,109.62 | PASS |
+| Net >= A + $1,000 | >= $6,632.33 | $12,109.62 (margin +$6,477.29 over A) | PASS |
+| Net >= B + $1,000 | >= $7,853.04 | $12,109.62 (margin +$5,256.58 over B) | PASS |
+| Max DD not worse than A by >10% relative | C DD% >= A DD% * 1.10 (i.e. not more negative than -7.349%) | C -1.444% vs A -6.681% (78.4% smaller, better) | PASS |
+| Material unresolved accounting/data issue | none | max daily equity recon error <=8.73e-11 USD; 0 identity mismatches; 0 skipped fills; corruption tests PASS | PASS (no issue) |
 
 **C frozen-rule verdict: PASS (all frozen C criteria satisfied).**
 
 ## 5. Context / caveats (do not override frozen rule)
 
-- A/B do **not** pass their frozen absolute economic thresholds (A CAGR 0.086% << 2.0%; B CAGR 0.105% << 1.0%; B DD/ES improvement 15.3%/15.8% borderline but CAGR fails). A/B remain ARCHIVE by their frozen criteria.
-- C's absolute economics remain small (0.181% CAGR on $100k over 55.9 years; avg gross exposure ~$2,072, 26.3% days invested).
-- C outperformance is concentrated: named 3 opportunities contribute C-A +$6,226.43 of +$6,516.51 (residual +$290.07) and C-B +$3,079.58 of +$5,262.11 (residual +$2,182.53) on a fixed-ledger attribution (not simulated alternative path). Full sample was previously examined (not OOS).
+- A/B do **not** pass their frozen absolute economic thresholds (A CAGR 0.087% << 2.0%; B CAGR 0.105% << 1.0%; B DD/ES improvement 15.1%/16.0% borderline but CAGR fails). A/B remain ARCHIVE by their frozen criteria.
+- C's absolute economics remain small (0.181% CAGR on $100k over 55.9 years; avg gross exposure ~$2,073, 26.3% days invested).
+- C outperformance is concentrated: named 3 opportunities contribute C-A +$6,225.66 of +$6,477.29 (residual +$251.63) and C-B +$3,078.90 of +$5,256.58 (residual +$2,177.68) on a fixed-ledger attribution (not simulated alternative path). Full sample was previously examined (not OOS).
 - Financing/swaps assumed $0 (no swap history; limitation quantified). Fractional units allowed. Local D1 MT5-export histories.
 
 ## 6. Final verdict

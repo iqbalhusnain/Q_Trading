@@ -1,93 +1,93 @@
 {
   "A": {
-    "cash_final": 105574.40697632871,
-    "realized_total": 5574.4069763287325,
+    "cash_final": 105632.33032516975,
+    "realized_total": 5632.330325169701,
     "fee_total": 0.0,
-    "final_equity": 105574.40697632871,
+    "final_equity": 105632.33032516975,
     "positions_open": 0,
     "max_abs_daily_equity_discrepancy": 7.275957614183426e-11,
-    "max_abs_daily_equity_discrepancy_day": "2025-03-09",
+    "max_abs_daily_equity_discrepancy_day": "2013-04-10",
     "daily_cash_plus_unreal_mismatches": 0,
     "max_daily_identity_err": 0.0,
     "named": [
       {
         "symbol": "XAGUSD",
         "signal_bar": 3680,
-        "net_usd": -1713.2497028045643,
+        "net_usd": -1714.189268035835,
         "n_fills": 2
       },
       {
         "symbol": "XAGUSD",
         "signal_bar": 3651,
-        "net_usd": -842.9370815769414,
+        "net_usd": -843.3993576670538,
         "n_fills": 2
       },
       {
         "symbol": "AUDJPY",
         "signal_bar": 4453,
-        "net_usd": -870.8007658752276,
+        "net_usd": -869.6603881296543,
         "n_fills": 2
       }
     ]
   },
   "B": {
-    "cash_final": 106828.80468981747,
-    "realized_total": 6828.804689817439,
+    "cash_final": 106853.04191137796,
+    "realized_total": 6853.041911377886,
     "fee_total": 0.0,
-    "final_equity": 106828.80468981747,
+    "final_equity": 106853.04191137796,
     "positions_open": 0,
-    "max_abs_daily_equity_discrepancy": 2.9103830456733704e-11,
-    "max_abs_daily_equity_discrepancy_day": "1998-10-08",
+    "max_abs_daily_equity_discrepancy": 8.731149137020111e-11,
+    "max_abs_daily_equity_discrepancy_day": "2024-07-19",
     "daily_cash_plus_unreal_mismatches": 0,
     "max_daily_identity_err": 0.0,
     "named": [
       {
         "symbol": "XAGUSD",
         "signal_bar": 3680,
-        "net_usd": -71.47443979766908,
+        "net_usd": -71.49060553574485,
         "n_fills": 2
       },
       {
         "symbol": "XAGUSD",
         "signal_bar": 3651,
-        "net_usd": -116.90671125197368,
+        "net_usd": -116.93315263827554,
         "n_fills": 2
       },
       {
         "symbol": "AUDJPY",
         "signal_bar": 4453,
-        "net_usd": -91.74924983828146,
+        "net_usd": -92.0615707622944,
         "n_fills": 2
       }
     ]
   },
   "C": {
-    "cash_final": 112090.91467559751,
-    "realized_total": 12090.91467559767,
+    "cash_final": 112109.6180590296,
+    "realized_total": 12109.618059029748,
     "fee_total": 0.0,
-    "final_equity": 112090.91467559751,
+    "final_equity": 112109.6180590296,
     "positions_open": 0,
-    "max_abs_daily_equity_discrepancy": 4.3655745685100555e-11,
-    "max_abs_daily_equity_discrepancy_day": "1998-10-27",
+    "max_abs_daily_equity_discrepancy": 5.820766091346741e-11,
+    "max_abs_daily_equity_discrepancy_day": "2025-04-28",
     "daily_cash_plus_unreal_mismatches": 0,
     "max_daily_identity_err": 0.0,
     "named": [
       {
         "symbol": "XAGUSD",
         "signal_bar": 3680,
-        "net_usd": 1547.7889262449662,
+        "net_usd": 1548.0470916770796,
         "n_fills": 4
       },
       {
         "symbol": "XAGUSD",
         "signal_bar": 3651,
-        "net_usd": 573.1869256454175,
+        "net_usd": 573.2825310912456,
         "n_fills": 4
       },
       {
         "symbol": "AUDJPY",
         "signal_bar": 4453,
-        "net_usd": 678.4702154000154,
+        "net_usd": 677.0811882762284,
         "n_fills": 4
       }
     ]
