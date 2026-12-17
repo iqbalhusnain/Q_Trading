@@ -24,10 +24,7 @@ OUT = ROOT / "results" / "paper_trading_3b"
 
 
 def build_rows(symbol: str, d: dict) -> list[dict]:
-    # causal precomputation (past-only rolling) for speed; same formulas as verified reference
-    er_t = tercile(causal_percentile(d["er"]))
-    vol_t = tercile(causal_percentile(d["vol"]))
-    z = d["z"]
+    # Production path: raw OHLC/spread only. No injected z-scores or regime labels.
     rows = []
     n = len(d["close"])
     for i in range(n):
@@ -39,11 +36,6 @@ def build_rows(symbol: str, d: dict) -> list[dict]:
             "low": float(d["low"][i]),
             "close": float(d["close"][i]),
             "spread": float(d["spread"][i]),
-            "z": float(z[i]) if np.isfinite(z[i]) else np.nan,
-            "er": float(d["er"][i]) if np.isfinite(d["er"][i]) else np.nan,
-            "vol": float(d["vol"][i]) if np.isfinite(d["vol"][i]) else np.nan,
-            "er_t": int(er_t[i]) if np.isfinite(er_t[i]) else -1,
-            "vol_t": int(vol_t[i]) if np.isfinite(vol_t[i]) else -1,
         })
     return rows
 

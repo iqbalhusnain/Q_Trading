@@ -1,0 +1,55 @@
+{
+  "paper_parents": 439,
+  "ref_parents": 439,
+  "paper_fills": 1204,
+  "ref_fills": 1204,
+  "paper_flipped": 163,
+  "ref_flipped": 163,
+  "paper_noflip": 276,
+  "ref_noflip": 276,
+  "keys_match": true,
+  "fill_keys_match": true,
+  "only_paper_keys": [],
+  "only_ref_keys": [],
+  "only_paper_fills": 0,
+  "only_ref_fills": 0,
+  "fill_order_exact": true,
+  "merge_counts": {
+    "both": 439,
+    "left_only": 0,
+    "right_only": 0
+  },
+  "fill_merge_counts": {
+    "both": 1204,
+    "left_only": 0,
+    "right_only": 0
+  },
+  "checks": {
+    "entry_bar_exact": true,
+    "scheduled_exit_bar_exact": true,
+    "exit_bar_exact": true,
+    "parent_exact": true,
+    "initial_side_exact": true,
+    "side_exact": true,
+    "flipped_exact": true,
+    "max_return_diff_pp": 0.0,
+    "return_within_1e-8pp": true,
+    "flipped_repeat_bar_exact": true,
+    "flipped_flip_execution_bar_exact": true,
+    "flipped_post_close_equity_max_abs_diff": 0.0,
+    "flipped_momentum_sizing_price_max_abs_diff": 0.0
+  },
+  "fill_numeric": {
+    "qty_max_abs_diff": 0.0,
+    "price_max_abs_diff": 0.0,
+    "bid_max_abs_diff": 0.0,
+    "ask_max_abs_diff": 0.0,
+    "cash_after_max_abs_diff": 0.0,
+    "equity_after_max_abs_diff": 0.0,
+    "post_close_equity_max_abs_diff": 0.0,
+    "momentum_sizing_price_max_abs_diff": 0.0,
+    "side_price_consistent": true
+  },
+  "problems": [],
+  "overall_pass": true
+}

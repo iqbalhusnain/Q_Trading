@@ -1,29 +1,24 @@
 """Production event-driven Strategy C engine.
 
-Reuses verified frozen logic from scripts/strategy_execution.py and scripts/mr_alpha.py.
+Canonical implementation for both historical replay and prospective operation.
 Decisions are causal: only completed bars up to current event are used.
 """
 from __future__ import annotations
 
-import json
-from dataclasses import asdict
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from .state import InstrumentState, PendingAction, PositionState, Transition
-from .indicators import ZWIN, ER_WIN, VOL_WIN, PCTL_WINDOW, PCTL_MIN, HOLD_BARS, zscore_at, efficiency_ratio_at, vol_at, causal_percentile_at, tercile, cross_sign
+from .indicators import HOLD_BARS, zscore_at, efficiency_ratio_at, vol_at, causal_percentile_at, tercile, cross_sign
 
-# Reuse verified execution engine
 from qtrading.execution.engine import ExecutionEngine, Order
 
-# Also expose verified reference functions for parity checks (not used for decisions here except by importers)
 try:
     from scripts.strategy_execution import crossings as verified_crossings, run_c_series as verified_run_c_series
     from scripts.mr_alpha import causal_percentile as verified_causal_percentile
     from regime_alpha import tercile as verified_tercile
-except Exception:  # package import context
+except Exception:
     verified_crossings = None
     verified_run_c_series = None
     verified_causal_percentile = None
@@ -35,11 +30,7 @@ def _event_id(symbol: str, kind: str, bar: int, seq: int = 0) -> str:
 
 
 class StrategyCInstrument:
-    """One-instrument Strategy C state machine.
-
-    This wraps the verified frozen C rules. It uses the same indicator/threshold
-    definitions as the historical implementation.
-    """
+    """One-instrument Strategy C state machine (production)."""
 
     def __init__(self, symbol: str, initial_capital: float = 1.0, max_leverage: float = 1e9):
         self.symbol = symbol
@@ -47,7 +38,7 @@ class StrategyCInstrument:
         self.initial_capital = initial_capital
         self.max_leverage = max_leverage
         self.engine = ExecutionEngine(initial_capital=initial_capital, max_leverage=max_leverage)
-        # history buffers (completed bars only)
+        # completed-bar buffers only
         self.close: list[float] = []
         self.open: list[float] = []
         self.spread: list[float] = []
@@ -59,8 +50,13 @@ class StrategyCInstrument:
         self.parents: list[dict[str, Any]] = []
         self.signals: list[dict[str, Any]] = []
         self.terminal_rows: list[dict[str, Any]] = []
-        # causality guard
         self._max_seen_bar = -1
+        # pending simulated orders awaiting confirmation / idempotency
+        self.pending_orders: dict[str, dict[str, Any]] = {}
+        self._processed_fill_keys: list[str] = []
+        self._fill_seq = 0
+        # pending open quote (current session, close not yet known)
+        self._pending_open: dict[int, dict[str, Any]] = {}
 
     # ----------------- persistence -----------------
     def get_state(self) -> dict[str, Any]:
@@ -79,6 +75,14 @@ class StrategyCInstrument:
                 "terminal_equity": self.engine.terminal_equity,
                 "seen_orders": sorted(self.engine.seen_orders),
                 "fills_n": len(self.engine.fills),
+                 "engine_fills": [{
+                    "fill_id": f.fill_id, "order_id": f.order_id, "timestamp": f.timestamp,
+                    "symbol": f.symbol, "side": f.side, "signed_qty_delta": f.signed_qty_delta,
+                    "prev_qty": f.prev_qty, "new_qty": f.new_qty, "bid": f.bid, "ask": f.ask,
+                    "price": f.price, "spread": f.spread, "slippage": f.slippage,
+                    "commission": f.commission, "realized_pnl": f.realized_pnl,
+                    "cash_after": f.cash_after, "equity_after": f.equity_after,
+                } for f in self.engine.fills],
             },
             "buffers": {
                 "close": self.close, "open": self.open, "spread": self.spread,
@@ -86,6 +90,9 @@ class StrategyCInstrument:
             },
             "outputs": {"fills": self.fills, "parents": self.parents, "signals": self.signals, "terminal_rows": self.terminal_rows},
             "max_seen_bar": self._max_seen_bar,
+            "pending_orders": self.pending_orders,
+            "processed_fill_keys": self._processed_fill_keys,
+            "fill_seq": self._fill_seq,
         }
 
     def restore_state(self, payload: dict[str, Any]) -> None:
@@ -98,7 +105,6 @@ class StrategyCInstrument:
         o = payload["outputs"]
         self.fills, self.parents, self.signals, self.terminal_rows = list(o["fills"]), list(o["parents"]), list(o["signals"]), list(o["terminal_rows"])
         self._max_seen_bar = payload.get("max_seen_bar", self.st.last_processed_completed_bar)
-        # restore engine minimally (for replay we reconstruct engine state by replaying from scratch or by stored snapshot)
         e = payload["engine"]
         self.engine = ExecutionEngine(initial_capital=self.initial_capital, max_leverage=self.max_leverage)
         self.engine.cash = e["cash"]
@@ -109,18 +115,42 @@ class StrategyCInstrument:
         self.engine.pos.symbol = e["pos_symbol"]
         self.engine.pos.position_id = e["pos_id"]
         self.engine.seen_orders = set(e.get("seen_orders", []))
-        # status/terminal
-        from qtrading.execution.engine import AccountStatus
+        from qtrading.execution.engine import Fill, AccountStatus
+        self.engine.fills = []
+        for row in e.get("engine_fills", []):
+            self.engine.fills.append(Fill(
+                fill_id=row["fill_id"], order_id=row["order_id"], timestamp=row["timestamp"],
+                symbol=row["symbol"], side=row["side"], signed_qty_delta=row["signed_qty_delta"],
+                prev_qty=row["prev_qty"], new_qty=row["new_qty"], bid=row["bid"], ask=row["ask"],
+                price=row["price"], spread=row["spread"], slippage=row["slippage"],
+                commission=row["commission"], realized_pnl=row["realized_pnl"],
+                cash_after=row["cash_after"], equity_after=row["equity_after"],
+            ))
+        if not e.get("engine_fills") and e.get("fills_n", 0) > len(self.engine.fills):
+            for i in range(len(self.engine.fills) + 1, e["fills_n"] + 1):
+                self.engine.fills.append(Fill(
+                    fill_id=f"F{i}", order_id="RESTORED", timestamp=-1, symbol=self.symbol,
+                    side="buy", signed_qty_delta=0.0, prev_qty=0.0, new_qty=0.0,
+                    bid=0.0, ask=0.0, price=0.0, spread=0.0, slippage=0.0, commission=0.0,
+                    realized_pnl=0.0, cash_after=self.engine.cash, equity_after=self.engine.cash,
+                ))
         self.engine.status = AccountStatus(e["status"])
         self.engine.failed_at = e.get("failed_at")
         self.engine.terminal_equity = e.get("terminal_equity")
+        self.pending_orders = dict(payload.get("pending_orders", {}))
+        self._processed_fill_keys = list(payload.get("processed_fill_keys", []))
+        self._fill_seq = int(payload.get("fill_seq", len(self.fills)))
 
     # ----------------- helpers -----------------
     def _stamp(self, i: int):
-        if i < 0 or i >= len(self.dates):
+        if i < 0:
             return None
-        v = self.dates[i]
-        # normalize to YYYY-MM-DD string for parity/portfolio compatibility
+        if i < len(self.dates):
+            v = self.dates[i]
+        elif i in self._pending_open and self._pending_open[i].get("date") is not None:
+            v = self._pending_open[i]["date"]
+        else:
+            return None
         try:
             import pandas as _pd
             return str(_pd.Timestamp(v).date())
@@ -128,7 +158,7 @@ class StrategyCInstrument:
             return str(v)
 
     def _log_transition(self, event_id: str, bar: int, from_state: str, to_state: str, reason: str, **details):
-        tr = Transition(event_id=event_id, bar=bar, date=str(self._stamp(bar)) if bar >= 0 and bar < len(self.dates) else None,
+        tr = Transition(event_id=event_id, bar=bar, date=str(self._stamp(bar)) if 0 <= bar < len(self.dates) else None,
                         from_state=from_state, to_state=to_state, reason=reason, details=details)
         self.st.transition_history.append(tr.to_dict())
         self.st.state = to_state
@@ -137,7 +167,6 @@ class StrategyCInstrument:
         if event_id in self.st.processed_event_ids:
             return False
         self.st.processed_event_ids.append(event_id)
-        # keep bounded in-memory list; full audit belongs in DB in 3C
         if len(self.st.processed_event_ids) > 5000:
             self.st.processed_event_ids = self.st.processed_event_ids[-2000:]
         self.st.last_processed_event_id = event_id
@@ -153,8 +182,8 @@ class StrategyCInstrument:
             "disposition": disposition, "parent": parent_id,
         })
 
-    def _append_fill(self, f, parent: int, signal_bar: int, leg: str, reason: str, bar: int,
-                     flip_decision_bar=None, post_close_equity=None, momentum_sizing_price=None, original_sched=None):
+    def _append_fill_row(self, f, parent: int, signal_bar: int, leg: str, reason: str, bar: int,
+                         flip_decision_bar=None, post_close_equity=None, momentum_sizing_price=None, original_sched=None):
         row = {
             "symbol": self.symbol, "parent": parent, "signal_bar": signal_bar,
             "leg": leg, "fill_id": f.fill_id, "order_id": f.order_id,
@@ -170,161 +199,179 @@ class StrategyCInstrument:
         self.fills.append(row)
         self.st.last_fill_bar = bar
         self.st.last_fill_price = float(f.price)
+        self._fill_seq += 1
         return row
 
-    # ----------------- indicator snapshot (causal) -----------------
-    def _indicator_snapshot(self, i: int) -> dict[str, Any]:
-        # i is completed bar index
-        z = zscore_at(np.asarray(self.close), i)
-        z_prev = zscore_at(np.asarray(self.close), i - 1) if i > 0 else np.nan
-        er = efficiency_ratio_at(np.asarray(self.close), i)
-        v = vol_at(np.asarray(self.close), i)
-        er_hist = np.asarray([efficiency_ratio_at(np.asarray(self.close), j) for j in range(0, i + 1)])  # small n incremental; optimize below in batch helper
-        # but this is too slow for full history; we use incremental caches computed in on_bar_close
-        return {"z": z, "z_prev": z_prev, "er": er, "vol": v}
-
-    def _compute_regime_terciles(self, i: int) -> tuple[float, float, float, float]:
-        # Uses causal percentile over past window incl current.
-        close = np.asarray(self.close, dtype=float)
-        er = efficiency_ratio_at(close, i)
-        vol = vol_at(close, i)
-        # For causal percentile we need series up to i; compute using cached arrays
-        er_series = np.asarray(self.er[:i+1], dtype=float)
-        vol_series = np.asarray(self.vol[:i+1], dtype=float)
-        er_pct = causal_percentile_at(er_series, i)
-        vol_pct = causal_percentile_at(vol_series, i)
-        return er, vol, tercile(er_pct), tercile(vol_pct)
-
-    # ----------------- core decisions -----------------
-    def on_bar_close(self, bar: dict[str, Any]) -> dict[str, Any]:
-        """Process completed bar. bar has: bar_index, date, open, close, spread, high, low."""
-        i = int(bar["bar_index"])
-        event_id = _event_id(self.symbol, "bar_close", i)
-        if i <= self.st.last_processed_completed_bar and event_id in self.st.processed_event_ids:
-            return {"status": "duplicate", "event_id": event_id}
-        # duplicate/out-of-order protection
-        if event_id in self.st.processed_event_ids:
-            return {"status": "duplicate", "event_id": event_id}
-        if i != len(self.close):
-            # allow exact next bar only
-            if i < len(self.close):
-                return {"status": "duplicate_or_old", "event_id": event_id}
-            raise ValueError(f"out-of-order bar: got {i} expected {len(self.close)} for {self.symbol}")
-
-        self.close.append(float(bar["close"]))
-        self.open.append(float(bar["open"]))
-        self.spread.append(float(bar["spread"]))
-        self.dates.append(bar.get("date"))
-        self.er.append(efficiency_ratio_at(np.asarray(self.close), i))
-        self.vol.append(vol_at(np.asarray(self.close), i))
-        self._max_seen_bar = i
-
-        # compute indicators causally
-        z = zscore_at(np.asarray(self.close), i)
-        z_prev = zscore_at(np.asarray(self.close), i - 1) if i > 0 else np.nan
-        er_t, vol_t = self._regime_at(i)
-        sig = cross_sign(z_prev, z)
-
-        actions: list[dict[str, Any]] = []
-        st = self.st
-
-        # Scheduled liquidation is handled at session open of sched bar; here we only record signals.
-        # But we must detect signals on completed bars.
-        if sig is not None:
-            if st.state == PositionState.REVERSAL.value:
-                if sig == st.original_signal_direction and er_t == 2 and vol_t == 2 and (i + 1) < (st.scheduled_exit_bar or -10**9):
-                    # qualifying repeat -> flip at next open
-                    self._log_signal(i, sig, "flip", st.current_parent_id, z, er_t, vol_t)
-                    st.flip_decision_bar = i
-                    st.pending_actions.append(PendingAction(action="flip", reason="qualifying_repeat", due_bar=i+1,
-                                                            side=None, parent_id=st.current_parent_id, signal_bar=i,
-                                                            order_id=f"P{st.current_parent_id}-X").to_dict())
-                    self._log_transition(event_id, i, st.state, PositionState.PENDING_FLIP.value, "qualifying_repeat", signal_bar=i)
-                    actions.append({"action": "schedule_flip", "due_bar": i+1})
-                elif sig == st.original_signal_direction and er_t == 2 and vol_t == 2:
-                    self._log_signal(i, sig, "blocked_expiring", st.current_parent_id, z, er_t, vol_t)
-                elif sig == st.original_signal_direction:
-                    self._log_signal(i, sig, "blocked_regime", st.current_parent_id, z, er_t, vol_t)
-                else:
-                    self._log_signal(i, sig, "blocked_opposite", st.current_parent_id, z, er_t, vol_t)
-            elif st.state == PositionState.MOMENTUM.value:
-                if (i + 1) == (st.scheduled_exit_bar or -10**9) and er_t == 2 and vol_t == 2:
-                    # b+20 boundary during momentum: cannot flip; but crossing may become fresh entry after scheduled liquidation at same open.
-                    self._log_signal(i, sig, "blocked_momentum_expiring", st.current_parent_id, z, er_t, vol_t)
-                    st.parent_trade_id += 1
-                    pid = st.parent_trade_id
-                    st.pending_actions.append(PendingAction(action="entry_after_exit", reason="fresh_signal_after_scheduled_exit", due_bar=i+1,
-                                                            side=("long" if -sig > 0 else "short"), parent_id=pid, signal_bar=i,
-                                                            order_id=f"P{pid}-E").to_dict())
-                    st.pending_actions[-1]["signal_z"] = float(z) if np.isfinite(z) else None
-                    st.pending_actions[-1]["signal_direction"] = int(sig)
-                    st.pending_actions[-1]["er_t"] = er_t
-                    st.pending_actions[-1]["vol_t"] = vol_t
-                    st.pending_actions[-1]["er"] = self.er[i]
-                    st.pending_actions[-1]["vol"] = self.vol[i]
-                    actions.append({"action": "schedule_entry_after_exit", "due_bar": i+1, "parent": pid})
-                elif sig == st.original_signal_direction and er_t == 2 and vol_t == 2:
-                    self._log_signal(i, sig, "blocked_momentum_repeat", st.current_parent_id, z, er_t, vol_t)
-                elif sig == st.original_signal_direction:
-                    self._log_signal(i, sig, "blocked_momentum_regime", st.current_parent_id, z, er_t, vol_t)
-                else:
-                    self._log_signal(i, sig, "blocked_momentum_opposite", st.current_parent_id, z, er_t, vol_t)
-            elif st.state == PositionState.FLAT.value:
-                if er_t == 2 and vol_t == 2:
-                    # fresh entry at next open
-                    st.parent_trade_id += 1
-                    pid = st.parent_trade_id
-                    st.current_parent_id = pid
-                    st.original_signal_bar = i
-                    st.original_signal_timestamp = str(self._stamp(i))
-                    st.original_signal_direction = int(sig)
-                    st.signal_z = float(z) if np.isfinite(z) else None
-                    st.regime_classification = {"er_t": er_t, "vol_t": vol_t, "er": self.er[i], "vol": self.vol[i]}
-                    st.entry_bar = i + 1
-                    st.scheduled_exit_bar = i + 1 + HOLD_BARS
-                    st.flip_decision_bar = None
-                    st.flip_execution_bar = None
-                    st.post_close_sleeve_equity = None
-                    st.momentum_sizing_price = None
-                    st.pending_actions.append(PendingAction(action="entry", reason="fresh_signal", due_bar=i+1,
-                                                            side=("long" if -sig > 0 else "short"),
-                                                            parent_id=pid, signal_bar=i,
-                                                            order_id=f"P{pid}-E").to_dict())
-                    self._log_signal(i, sig, "entered", pid, z, er_t, vol_t)
-                    self._log_transition(event_id, i, st.state, PositionState.PENDING_ENTRY.value, "fresh_signal", signal_bar=i, due_bar=i+1)
-                    actions.append({"action": "schedule_entry", "due_bar": i+1, "parent": pid})
-                else:
-                    self._log_signal(i, sig, "skipped_regime", None, z, er_t, vol_t)
-            elif st.state in (PositionState.PENDING_ENTRY.value, PositionState.PENDING_FLIP.value, PositionState.PENDING_EXIT.value):
-                # shouldn't normally occur on close; record as blocked
-                self._log_signal(i, sig, "blocked_pending", st.current_parent_id, z, er_t, vol_t)
-
-        self._mark_event(event_id, i)
-        return {"status": "ok", "event_id": event_id, "bar": i, "z": z, "er_t": er_t, "vol_t": vol_t, "signal": sig, "actions": actions}
-
-
+    # ----------------- indicators (causal, internal) -----------------
     def _regime_at(self, i: int) -> tuple[int, int]:
-        er_series = np.asarray(self.er[: i + 1], dtype=float)
-        vol_series = np.asarray(self.vol[: i + 1], dtype=float)
-        er_pct = causal_percentile_at(er_series, i)
-        vol_pct = causal_percentile_at(vol_series, i)
+        # use only trailing window (causal) for speed; match mr_alpha.causal_percentile semantics
+        start = max(0, i - 2000 + 1)
+        er_arr = np.asarray(self.er[start:i + 1], dtype=float)
+        vol_arr = np.asarray(self.vol[start:i + 1], dtype=float)
+        def _pct(arr):
+            if len(arr) == 0 or not np.isfinite(arr[-1]):
+                return np.nan
+            # pandas rolling min_periods counts non-NaN observations
+            if np.isfinite(arr).sum() < 500:
+                return np.nan
+            cur = arr[-1]
+            past = arr[:-1]
+            # NaN comparisons are False, matching pandas raw rolling apply
+            return float((cur > past).mean())
+        er_pct = _pct(er_arr)
+        vol_pct = _pct(vol_arr)
         er_t = tercile(er_pct)
         vol_t = tercile(vol_pct)
         if not np.isfinite(er_t) or not np.isfinite(vol_t):
             return (-1, -1)
         return int(er_t), int(vol_t)
 
+    # ----------------- core events -----------------
+    def on_bar_close(self, bar: dict[str, Any]) -> dict[str, Any]:
+        """Process completed bar. Canonical signal/decision path."""
+        i = int(bar["bar_index"])
+        event_id = _event_id(self.symbol, "bar_close", i)
+        if event_id in self.st.processed_event_ids:
+            return {"status": "duplicate", "event_id": event_id}
+        if i != len(self.close):
+            if i < len(self.close):
+                return {"status": "duplicate_or_old", "event_id": event_id}
+            raise ValueError(f"out-of-order bar: got {i} expected {len(self.close)} for {self.symbol}")
+
+        # append completed bar buffers (this is the only place close becomes available)
+        pending = self._pending_open.pop(i, None)
+        open_v = float(bar["open"]) if "open" in bar else (float(pending["open"]) if pending else float('nan'))
+        spread_v = float(bar["spread"]) if "spread" in bar else (float(pending["spread"]) if pending else float('nan'))
+        date_v = bar.get("date") if bar.get("date") is not None else (pending.get("date") if pending else None)
+        self.close.append(float(bar["close"]))
+        self.open.append(open_v)
+        self.spread.append(spread_v)
+        self.dates.append(date_v)
+        # store er/vol for completed close i (causal)
+        self.er.append(efficiency_ratio_at(np.asarray(self.close), i))
+        self.vol.append(vol_at(np.asarray(self.close), i))
+        self._max_seen_bar = i
+
+        # canonical indicator computation (no external override required)
+        z = zscore_at(np.asarray(self.close), i)
+        z_prev = zscore_at(np.asarray(self.close), i - 1) if i > 0 else np.nan
+        er_t, vol_t = self._regime_at(i)
+        sig = cross_sign(z_prev, z)
+
+        actions = self._decide_from_signal(i=i, z=z, er_t=er_t, vol_t=vol_t, sig=sig, event_id=event_id)
+        self._mark_event(event_id, i)
+        return {"status": "ok", "event_id": event_id, "bar": i, "z": z, "er_t": er_t, "vol_t": vol_t, "signal": sig, "actions": actions}
+
+    def _decide_from_signal(self, i: int, z: float, er_t: int, vol_t: int, sig: int | None, event_id: str) -> list[dict[str, Any]]:
+        actions: list[dict[str, Any]] = []
+        st = self.st
+        if sig is None:
+            return actions
+        if st.state == PositionState.REVERSAL.value:
+            if sig == st.original_signal_direction and er_t == 2 and vol_t == 2 and (i + 1) < (st.scheduled_exit_bar or -10**9):
+                self._log_signal(i, sig, "flip", st.current_parent_id, z, er_t, vol_t)
+                st.flip_decision_bar = i
+                st.pending_actions.append(PendingAction(action="flip", reason="qualifying_repeat", due_bar=i+1,
+                                                        side=None, parent_id=st.current_parent_id, signal_bar=i,
+                                                        order_id=f"P{st.current_parent_id}-X").to_dict())
+                self._log_transition(event_id, i, st.state, PositionState.PENDING_FLIP.value, "qualifying_repeat", signal_bar=i)
+                actions.append({"action": "schedule_flip", "due_bar": i+1})
+            elif (i + 1) == (st.scheduled_exit_bar or -10**9) and er_t == 2 and vol_t == 2:
+                self._log_signal(i, sig, "blocked_expiring", st.current_parent_id, z, er_t, vol_t)
+                st.parent_trade_id += 1
+                pid = st.parent_trade_id
+                st.pending_actions.append(PendingAction(action="entry_after_exit", reason="fresh_signal_after_scheduled_exit", due_bar=i+1,
+                                                        side=("long" if -sig > 0 else "short"), parent_id=pid, signal_bar=i,
+                                                        order_id=f"P{pid}-E").to_dict())
+                st.pending_actions[-1]["signal_z"] = float(z) if np.isfinite(z) else None
+                st.pending_actions[-1]["signal_direction"] = int(sig)
+                st.pending_actions[-1]["er_t"] = er_t
+                st.pending_actions[-1]["vol_t"] = vol_t
+                st.pending_actions[-1]["er"] = self.er[i]
+                st.pending_actions[-1]["vol"] = self.vol[i]
+                actions.append({"action": "schedule_entry_after_exit", "due_bar": i+1, "parent": pid})
+            elif sig == st.original_signal_direction and er_t == 2 and vol_t == 2:
+                self._log_signal(i, sig, "blocked_expiring", st.current_parent_id, z, er_t, vol_t)
+            elif sig == st.original_signal_direction:
+                self._log_signal(i, sig, "blocked_regime", st.current_parent_id, z, er_t, vol_t)
+            else:
+                self._log_signal(i, sig, "blocked_opposite", st.current_parent_id, z, er_t, vol_t)
+        elif st.state == PositionState.MOMENTUM.value:
+            if (i + 1) == (st.scheduled_exit_bar or -10**9) and er_t == 2 and vol_t == 2:
+                self._log_signal(i, sig, "blocked_momentum_expiring", st.current_parent_id, z, er_t, vol_t)
+                st.parent_trade_id += 1
+                pid = st.parent_trade_id
+                st.pending_actions.append(PendingAction(action="entry_after_exit", reason="fresh_signal_after_scheduled_exit", due_bar=i+1,
+                                                        side=("long" if -sig > 0 else "short"), parent_id=pid, signal_bar=i,
+                                                        order_id=f"P{pid}-E").to_dict())
+                st.pending_actions[-1]["signal_z"] = float(z) if np.isfinite(z) else None
+                st.pending_actions[-1]["signal_direction"] = int(sig)
+                st.pending_actions[-1]["er_t"] = er_t
+                st.pending_actions[-1]["vol_t"] = vol_t
+                st.pending_actions[-1]["er"] = self.er[i]
+                st.pending_actions[-1]["vol"] = self.vol[i]
+                actions.append({"action": "schedule_entry_after_exit", "due_bar": i+1, "parent": pid})
+            elif sig == st.original_signal_direction and er_t == 2 and vol_t == 2:
+                self._log_signal(i, sig, "blocked_momentum_repeat", st.current_parent_id, z, er_t, vol_t)
+            elif sig == st.original_signal_direction:
+                self._log_signal(i, sig, "blocked_momentum_regime", st.current_parent_id, z, er_t, vol_t)
+            else:
+                self._log_signal(i, sig, "blocked_momentum_opposite", st.current_parent_id, z, er_t, vol_t)
+        elif st.state == PositionState.FLAT.value:
+            if er_t == 2 and vol_t == 2:
+                st.parent_trade_id += 1
+                pid = st.parent_trade_id
+                st.current_parent_id = pid
+                st.original_signal_bar = i
+                st.original_signal_timestamp = str(self._stamp(i))
+                st.original_signal_direction = int(sig)
+                st.signal_z = float(z) if np.isfinite(z) else None
+                st.regime_classification = {"er_t": er_t, "vol_t": vol_t, "er": self.er[i], "vol": self.vol[i]}
+                st.entry_bar = i + 1
+                st.scheduled_exit_bar = i + 1 + HOLD_BARS
+                st.flip_decision_bar = None
+                st.flip_execution_bar = None
+                st.post_close_sleeve_equity = None
+                st.momentum_sizing_price = None
+                st.pending_actions.append(PendingAction(action="entry", reason="fresh_signal", due_bar=i+1,
+                                                        side=("long" if -sig > 0 else "short"),
+                                                        parent_id=pid, signal_bar=i,
+                                                        order_id=f"P{pid}-E").to_dict())
+                self._log_signal(i, sig, "entered", pid, z, er_t, vol_t)
+                self._log_transition(event_id, i, st.state, PositionState.PENDING_ENTRY.value, "fresh_signal", signal_bar=i, due_bar=i+1)
+                actions.append({"action": "schedule_entry", "due_bar": i+1, "parent": pid})
+            else:
+                self._log_signal(i, sig, "skipped_regime", None, z, er_t, vol_t)
+        elif st.state in (PositionState.PENDING_ENTRY.value, PositionState.PENDING_FLIP.value, PositionState.PENDING_EXIT.value):
+            self._log_signal(i, sig, "blocked_pending", st.current_parent_id, z, er_t, vol_t)
+        return actions
+
     def on_session_open(self, bar: dict[str, Any]) -> dict[str, Any]:
-        """Process session open for bar_index (execution time for decisions made on bar_index-1)."""
+        """Process session open quote for bar_index. Does NOT require current-session close."""
         i = int(bar["bar_index"])
         event_id = _event_id(self.symbol, "session_open", i)
         if event_id in self.st.processed_event_ids:
             return {"status": "duplicate", "event_id": event_id}
-        if i >= len(self.close) or i >= len(self.open):
-            raise ValueError(f"session_open before bar_close for {self.symbol} bar {i}")
-        o = float(self.open[i])
-        sp = float(self.spread[i])
-        bid, ask = o, o + sp
+        # opening quote must be provided directly (or already known from completed buffer for historical replay)
+        if "open" in bar:
+            o = float(bar["open"])
+        elif i < len(self.open):
+            o = float(self.open[i])
+        else:
+            raise ValueError(f"session_open missing open quote for {self.symbol} bar {i}")
+        if "spread" in bar:
+            sp = float(bar["spread"])
+        elif i < len(self.spread):
+            sp = float(self.spread[i])
+        else:
+            raise ValueError(f"session_open missing spread for {self.symbol} bar {i}")
+        if "bid" in bar and "ask" in bar:
+            bid, ask = float(bar["bid"]), float(bar["ask"])
+        else:
+            bid, ask = o, o + sp
+        # store pending open/date for this bar (close not yet known)
+        if i == len(self.close):
+            self._pending_open[i] = {"open": o, "spread": sp, "date": bar.get("date")}
         st = self.st
         results = []
 
@@ -352,13 +399,12 @@ class StrategyCInstrument:
                 res = self._execute_entry(i, bid, ask, acts[0])
                 results.append(res)
 
-        # 4. post-exit fresh entry (boundary b+20: scheduled exit happened at this same open)
+        # 4. post-exit fresh entry (boundary b+20)
         if st.state == PositionState.FLAT.value:
             acts = [a for a in st.pending_actions if a.get("action") == "entry_after_exit" and a.get("due_bar") == i]
             if acts:
                 act = acts[0]
                 st.pending_actions = [a for a in st.pending_actions if not (a.get("action") == "entry_after_exit" and a.get("due_bar") == i)]
-                # materialize as a normal pending entry then execute
                 pid = act.get("parent_id")
                 st.current_parent_id = pid
                 st.original_signal_bar = act.get("signal_bar")
@@ -372,10 +418,8 @@ class StrategyCInstrument:
                 st.flip_execution_bar = None
                 st.post_close_sleeve_equity = None
                 st.momentum_sizing_price = None
-                # transition FLAT -> PENDING_ENTRY -> filled
                 self._log_transition(_event_id(self.symbol, "post_exit_entry", i), i, PositionState.FLAT.value, PositionState.PENDING_ENTRY.value,
                                      "fresh_signal_after_scheduled_exit", signal_bar=act.get("signal_bar"), due_bar=i)
-                # log signal as entered
                 self._log_signal(act.get("signal_bar"), act.get("signal_direction"), "entered", pid, act.get("signal_z"), act.get("er_t"), act.get("vol_t"))
                 entry_action = {"action":"entry","reason":"fresh_signal","due_bar":i,"side":act.get("side"),"parent_id":pid,"signal_bar":act.get("signal_bar"),"order_id":act.get("order_id")}
                 res = self._execute_entry(i, bid, ask, entry_action)
@@ -383,17 +427,59 @@ class StrategyCInstrument:
 
         self._mark_event(event_id, i)
         return {"status": "ok", "event_id": event_id, "bar": i, "bid": bid, "ask": ask, "results": results}
-
     def on_quote(self, quote: dict[str, Any]) -> dict[str, Any]:
         if quote.get("kind") == "session_open":
             return self.on_session_open(quote)
         return {"status": "ignored", "reason": "unsupported_quote_kind"}
 
     def on_fill(self, fill: dict[str, Any]) -> dict[str, Any]:
-        event_id = fill.get("event_id") or _event_id(self.symbol, "fill", int(fill.get("bar", -1)), len(self.fills))
-        if not self._mark_event(event_id, int(fill.get("bar", -1))):
-            return {"status": "duplicate", "event_id": event_id}
-        return {"status": "ok", "event_id": event_id}
+        # Confirm an execution fill (synchronous sim or external). Idempotent.
+        key = str(fill.get("event_id") or f"{fill.get('order_id')}|{fill.get('fill_id')}|{fill.get('bar')}")
+        if key in self._processed_fill_keys:
+            return {"status": "duplicate", "event_id": key}
+        order_id = fill.get("order_id")
+        if order_id and order_id in self.pending_orders:
+            self.pending_orders[order_id]["status"] = "confirmed"
+            self.pending_orders[order_id]["confirmed_fill"] = fill
+            self._processed_fill_keys.append(key)
+            if len(self._processed_fill_keys) > 10000:
+                self._processed_fill_keys = self._processed_fill_keys[-5000:]
+            return {"status": "ok", "event_id": key}
+        known = order_id and order_id in {x.get('order_id') for x in self.fills}
+        # record key for idempotency even on reject
+        self._processed_fill_keys.append(key)
+        if len(self._processed_fill_keys) > 10000:
+            self._processed_fill_keys = self._processed_fill_keys[-5000:]
+        if not known:
+            return {"status": "rejected", "reason": "unknown_order_id", "order_id": order_id}
+        return {"status": "ok", "event_id": key}
+
+    def _stage_order(self, order_id: str, symbol: str, side: str, qty: float, bar: int, meta: dict[str, Any]) -> dict[str, Any]:
+        if order_id in self.pending_orders and self.pending_orders[order_id].get("status") == "pending":
+            return {"status": "duplicate", "order_id": order_id}
+        order = {"order_id": order_id, "symbol": symbol, "side": side, "qty": qty, "bar": bar, "status": "pending", "meta": meta}
+        self.pending_orders[order_id] = order
+        return {"status": "staged", "order": order}
+
+    def _simulate_execute(self, order_id: str, symbol: str, side: str, qty: float, bar: int, bid: float, ask: float):
+        self.engine.submit(Order(order_id, symbol, side, qty, submitted_at=bar - 1))
+        fills = self.engine.execute(bar, bid, ask)
+        return fills
+
+    def _confirm_sim_fill(self, f, parent: int, signal_bar: int, leg: str, reason: str, bar: int,
+                          flip_decision_bar=None, post_close_equity=None, momentum_sizing_price=None, original_sched=None):
+        key = f"{f.order_id}|{f.fill_id}|{bar}|{leg}"
+        if key in self._processed_fill_keys:
+            return None
+        if f.order_id in self.pending_orders:
+            self.pending_orders[f.order_id]["status"] = "confirmed"
+            self.pending_orders[f.order_id]["fill_id"] = f.fill_id
+        self._processed_fill_keys.append(key)
+        if len(self._processed_fill_keys) > 10000:
+            self._processed_fill_keys = self._processed_fill_keys[-5000:]
+        return self._append_fill_row(f, parent, signal_bar, leg, reason, bar,
+                                     flip_decision_bar=flip_decision_bar, post_close_equity=post_close_equity,
+                                     momentum_sizing_price=momentum_sizing_price, original_sched=original_sched)
 
     def force_close_terminal(self, bar_index: int | None = None) -> dict[str, Any]:
         i = len(self.close) - 1 if bar_index is None else int(bar_index)
@@ -412,17 +498,32 @@ class StrategyCInstrument:
         sig = st.original_signal_direction
         if sig is None:
             return {"status": "error", "reason": "missing_signal"}
-        # Fresh engine per parent trade (matches verified run_c_series unit-capital sleeve)
         self.engine = ExecutionEngine(initial_capital=self.initial_capital, max_leverage=self.max_leverage)
         side = "long" if -sig > 0 else "short"
         price = ask if side == "long" else bid
         qty = self.initial_capital / price
         order_id = action.get("order_id") or f"P{st.current_parent_id}-E"
-        self.engine.submit(Order(order_id, self.symbol, "buy" if side == "long" else "sell", qty, submitted_at=i - 1))
-        fills = self.engine.execute(i, bid, ask)
+        staged = self._stage_order(order_id, self.symbol, "buy" if side == "long" else "sell", qty, i,
+                                   {"action":"entry","parent":st.current_parent_id})
+        if staged.get("status") == "duplicate":
+            return {"status": "duplicate", "action": "entry", "bar": i}
+        try:
+            fills = self._simulate_execute(order_id, self.symbol, "buy" if side == "long" else "sell", qty, i, bid, ask)
+        except Exception as e:
+            self.pending_orders[order_id]["status"] = "rejected"
+            self.pending_orders[order_id]["error"] = str(e)
+            self._log_transition(_event_id(self.symbol, "reject_entry", i), i, PositionState.PENDING_ENTRY.value, PositionState.FLAT.value,
+                                 "entry_rejected", error=str(e), parent=st.current_parent_id)
+            st.pending_actions = [a for a in st.pending_actions if not (a.get("parent_id") == st.current_parent_id)]
+            st.current_parent_id = None
+            st.state = PositionState.FLAT.value
+            return {"status": "rejected", "action": "entry", "reason": str(e)}
+        if not fills:
+            self.pending_orders[order_id]["status"] = "rejected"
+            return {"status": "rejected", "action": "entry", "reason": "no_fill"}
         for f in fills:
-            self._append_fill(f, st.current_parent_id, st.original_signal_bar, "entry", "entry", i,
-                              original_sched=st.scheduled_exit_bar)
+            self._confirm_sim_fill(f, st.current_parent_id, st.original_signal_bar, "entry", "entry", i,
+                                   original_sched=st.scheduled_exit_bar)
         st.actual_entry_price = float(price)
         st.position_qty = float(qty) if side == "long" else -float(qty)
         st.position_side = side
@@ -442,24 +543,51 @@ class StrategyCInstrument:
         flip_bar = st.flip_decision_bar
         close_side = "sell" if self.engine.pos.quantity > 0 else "buy"
         close_order = f"P{parent}-X"
-        self.engine.submit(Order(close_order, self.symbol, close_side, abs(self.engine.pos.quantity), submitted_at=i - 1))
-        close_fills = self.engine.execute(i, bid, ask)
+        staged = self._stage_order(close_order, self.symbol, close_side, abs(self.engine.pos.quantity), i,
+                                   {"action":"flip_close","parent":parent})
+        if staged.get("status") == "duplicate":
+            return {"status": "duplicate", "action": "flip", "bar": i}
+        try:
+            close_fills = self._simulate_execute(close_order, self.symbol, close_side, abs(self.engine.pos.quantity), i, bid, ask)
+        except Exception as e:
+            self.pending_orders[close_order]["status"] = "rejected"
+            return {"status": "rejected", "action": "flip_close", "reason": str(e)}
+        if not close_fills:
+            self.pending_orders[close_order]["status"] = "rejected"
+            return {"status": "rejected", "action": "flip_close", "reason": "no_fill"}
         post_close_equity = self.engine.state().equity
         for f in close_fills:
-            self._append_fill(f, parent, signal_bar, "flip_close", "flip_close", i,
-                              flip_decision_bar=flip_bar, post_close_equity=post_close_equity,
-                              momentum_sizing_price=None, original_sched=sched)
+            self._confirm_sim_fill(f, parent, signal_bar, "flip_close", "flip_close", i,
+                                   flip_decision_bar=flip_bar, post_close_equity=post_close_equity,
+                                   momentum_sizing_price=None, original_sched=sched)
+        # momentum only after confirmed close
         reversal_side = "long" if close_side == "sell" else "short"
         mom_side = "sell" if reversal_side == "long" else "buy"
         momentum_price = ask if mom_side == "buy" else bid
         mom_qty = post_close_equity / momentum_price
         mom_order = f"P{parent}-M"
-        self.engine.submit(Order(mom_order, self.symbol, mom_side, mom_qty, submitted_at=i - 1))
-        mom_fills = self.engine.execute(i, bid, ask)
+        staged2 = self._stage_order(mom_order, self.symbol, mom_side, mom_qty, i,
+                                    {"action":"flip_open","parent":parent, "post_close_equity": post_close_equity})
+        if staged2.get("status") == "duplicate":
+            return {"status": "duplicate", "action": "flip_open", "bar": i}
+        try:
+            mom_fills = self._simulate_execute(mom_order, self.symbol, mom_side, mom_qty, i, bid, ask)
+        except Exception as e:
+            self.pending_orders[mom_order]["status"] = "rejected"
+            self._log_transition(_event_id(self.symbol, "flip_open_reject", i), i, PositionState.PENDING_FLIP.value, PositionState.FLAT.value,
+                                 "momentum_open_rejected", parent=parent, error=str(e))
+            st.state = PositionState.FLAT.value
+            return {"status": "rejected", "action": "flip_open", "reason": str(e)}
+        if not mom_fills:
+            self.pending_orders[mom_order]["status"] = "rejected"
+            self._log_transition(_event_id(self.symbol, "flip_open_reject", i), i, PositionState.PENDING_FLIP.value, PositionState.FLAT.value,
+                                 "momentum_open_no_fill", parent=parent)
+            st.state = PositionState.FLAT.value
+            return {"status": "rejected", "action": "flip_open", "reason": "no_fill"}
         for f in mom_fills:
-            self._append_fill(f, parent, signal_bar, "flip_open", "flip_open", i,
-                              flip_decision_bar=flip_bar, post_close_equity=post_close_equity,
-                              momentum_sizing_price=momentum_price, original_sched=sched)
+            self._confirm_sim_fill(f, parent, signal_bar, "flip_open", "flip_open", i,
+                                   flip_decision_bar=flip_bar, post_close_equity=post_close_equity,
+                                   momentum_sizing_price=momentum_price, original_sched=sched)
         st.flip_execution_bar = i
         st.post_close_sleeve_equity = float(post_close_equity)
         st.momentum_sizing_price = float(momentum_price)
@@ -482,12 +610,22 @@ class StrategyCInstrument:
         side_now = "long" if self.engine.pos.quantity > 0 else "short"
         tag = {"scheduled": "L", "terminal": "T"}.get(reason, "X")
         order_id = f"P{parent}-{tag}"
-        self.engine.submit(Order(order_id, self.symbol, "sell" if side_now == "long" else "buy", abs(self.engine.pos.quantity), submitted_at=i - 1))
-        exit_fills = self.engine.execute(i, bid, ask)
+        staged = self._stage_order(order_id, self.symbol, "sell" if side_now == "long" else "buy", abs(self.engine.pos.quantity), i,
+                                   {"action":"exit","parent":parent,"reason":reason})
+        if staged.get("status") == "duplicate":
+            return {"status": "duplicate", "action": "exit", "bar": i}
+        try:
+            exit_fills = self._simulate_execute(order_id, self.symbol, "sell" if side_now == "long" else "buy", abs(self.engine.pos.quantity), i, bid, ask)
+        except Exception as e:
+            self.pending_orders[order_id]["status"] = "rejected"
+            return {"status": "rejected", "action": "exit", "reason": str(e)}
+        if not exit_fills:
+            self.pending_orders[order_id]["status"] = "rejected"
+            return {"status": "rejected", "action": "exit", "reason": "no_fill"}
         for f in exit_fills:
-            self._append_fill(f, parent, signal_bar, "exit", reason, i,
-                              flip_decision_bar=actual_flip_bar, post_close_equity=actual_pce,
-                              momentum_sizing_price=actual_mpe, original_sched=sched)
+            self._confirm_sim_fill(f, parent, signal_bar, "exit", reason, i,
+                                   flip_decision_bar=actual_flip_bar, post_close_equity=actual_pce,
+                                   momentum_sizing_price=actual_mpe, original_sched=sched)
         row = {
             "symbol": self.symbol, "parent": parent,
             "signal_bar": signal_bar, "signal_date": st.original_signal_timestamp,
@@ -536,129 +674,16 @@ class StrategyCInstrument:
         return {"status": "filled", "action": "exit", "bar": i, "parent": parent, "reason": reason}
 
     def feed_bar(self, row: dict[str, Any]) -> dict[str, Any]:
-        """Feed a completed OHLC bar in chronological order.
-
-        Expected row keys: bar_index, date, open, close, spread (and optional high/low).
-        Optional precomputed causal values: z, er_t, vol_t (must be computed using past-only data).
-        Semantics: this bar open executes decisions scheduled for this bar; this bar close
-        then becomes available and may generate decisions for bar_index+1.
-        """
+        # Feed a completed OHLC bar in chronological order.
+        # Uses production event interface: session_open (quote only) then bar_close (completed bar).
         i = int(row["bar_index"])
-        if i == len(self.close):
-            self.close.append(float(row["close"]))
-            self.open.append(float(row["open"]))
-            self.spread.append(float(row["spread"]))
-            self.dates.append(row.get("date"))
-            if "er" in row:
-                self.er.append(float(row["er"]) if np.isfinite(row["er"]) else np.nan)
-            else:
-                self.er.append(efficiency_ratio_at(np.asarray(self.close), i))
-            if "vol" in row:
-                self.vol.append(float(row["vol"]) if np.isfinite(row["vol"]) else np.nan)
-            else:
-                self.vol.append(vol_at(np.asarray(self.close), i))
-            self._max_seen_bar = i
-            open_res = self.on_session_open({"bar_index": i})
-            close_res = self._process_close_signal(i, z_override=row.get("z"), er_t_override=row.get("er_t"), vol_t_override=row.get("vol_t"))
-            return {"bar": i, "open": open_res, "close": close_res}
-        elif i < len(self.close):
+        if i < len(self.close):
             return {"status": "duplicate", "bar": i}
-        else:
+        if i > len(self.close):
             raise ValueError(f"out-of-order bar {i} expected {len(self.close)}")
-
-    def _process_close_signal(self, i: int, z_override=None, er_t_override=None, vol_t_override=None) -> dict[str, Any]:
-        event_id = _event_id(self.symbol, "bar_close", i)
-        if event_id in self.st.processed_event_ids:
-            return {"status": "duplicate", "event_id": event_id}
-        z = float(z_override) if z_override is not None and np.isfinite(z_override) else zscore_at(np.asarray(self.close), i)
-        z_prev = zscore_at(np.asarray(self.close), i - 1) if i > 0 else np.nan
-        if er_t_override is not None and vol_t_override is not None and np.isfinite(er_t_override) and np.isfinite(vol_t_override):
-            er_t, vol_t = int(er_t_override), int(vol_t_override)
-        else:
-            er_t, vol_t = self._regime_at(i)
-        sig = cross_sign(z_prev, z)
-        actions = []
-        st = self.st
-        if sig is not None:
-            if st.state == PositionState.REVERSAL.value:
-                if sig == st.original_signal_direction and er_t == 2 and vol_t == 2 and (i + 1) < (st.scheduled_exit_bar or -10**9):
-                    self._log_signal(i, sig, "flip", st.current_parent_id, z, er_t, vol_t)
-                    st.flip_decision_bar = i
-                    st.pending_actions.append(PendingAction(action="flip", reason="qualifying_repeat", due_bar=i+1,
-                                                            side=None, parent_id=st.current_parent_id, signal_bar=i,
-                                                            order_id=f"P{st.current_parent_id}-X").to_dict())
-                    self._log_transition(event_id, i, st.state, PositionState.PENDING_FLIP.value, "qualifying_repeat", signal_bar=i)
-                    actions.append({"action": "schedule_flip", "due_bar": i+1})
-                elif (i + 1) == (st.scheduled_exit_bar or -10**9) and er_t == 2 and vol_t == 2:
-                    self._log_signal(i, sig, "blocked_expiring", st.current_parent_id, z, er_t, vol_t)
-                    st.parent_trade_id += 1
-                    pid = st.parent_trade_id
-                    st.pending_actions.append(PendingAction(action="entry_after_exit", reason="fresh_signal_after_scheduled_exit", due_bar=i+1,
-                                                            side=("long" if -sig > 0 else "short"), parent_id=pid, signal_bar=i,
-                                                            order_id=f"P{pid}-E").to_dict())
-                    st.pending_actions[-1]["signal_z"] = float(z) if np.isfinite(z) else None
-                    st.pending_actions[-1]["signal_direction"] = int(sig)
-                    st.pending_actions[-1]["er_t"] = er_t
-                    st.pending_actions[-1]["vol_t"] = vol_t
-                    st.pending_actions[-1]["er"] = self.er[i]
-                    st.pending_actions[-1]["vol"] = self.vol[i]
-                    actions.append({"action": "schedule_entry_after_exit", "due_bar": i+1, "parent": pid})
-                elif sig == st.original_signal_direction and er_t == 2 and vol_t == 2:
-                    self._log_signal(i, sig, "blocked_expiring", st.current_parent_id, z, er_t, vol_t)
-                elif sig == st.original_signal_direction:
-                    self._log_signal(i, sig, "blocked_regime", st.current_parent_id, z, er_t, vol_t)
-                else:
-                    self._log_signal(i, sig, "blocked_opposite", st.current_parent_id, z, er_t, vol_t)
-            elif st.state == PositionState.MOMENTUM.value:
-                if (i + 1) == (st.scheduled_exit_bar or -10**9) and er_t == 2 and vol_t == 2:
-                    self._log_signal(i, sig, "blocked_momentum_expiring", st.current_parent_id, z, er_t, vol_t)
-                    st.parent_trade_id += 1
-                    pid = st.parent_trade_id
-                    st.pending_actions.append(PendingAction(action="entry_after_exit", reason="fresh_signal_after_scheduled_exit", due_bar=i+1,
-                                                            side=("long" if -sig > 0 else "short"), parent_id=pid, signal_bar=i,
-                                                            order_id=f"P{pid}-E").to_dict())
-                    st.pending_actions[-1]["signal_z"] = float(z) if np.isfinite(z) else None
-                    st.pending_actions[-1]["signal_direction"] = int(sig)
-                    st.pending_actions[-1]["er_t"] = er_t
-                    st.pending_actions[-1]["vol_t"] = vol_t
-                    st.pending_actions[-1]["er"] = self.er[i]
-                    st.pending_actions[-1]["vol"] = self.vol[i]
-                    actions.append({"action": "schedule_entry_after_exit", "due_bar": i+1, "parent": pid})
-                elif sig == st.original_signal_direction and er_t == 2 and vol_t == 2:
-                    self._log_signal(i, sig, "blocked_momentum_repeat", st.current_parent_id, z, er_t, vol_t)
-                elif sig == st.original_signal_direction:
-                    self._log_signal(i, sig, "blocked_momentum_regime", st.current_parent_id, z, er_t, vol_t)
-                else:
-                    self._log_signal(i, sig, "blocked_momentum_opposite", st.current_parent_id, z, er_t, vol_t)
-            elif st.state == PositionState.FLAT.value:
-                if er_t == 2 and vol_t == 2:
-                    st.parent_trade_id += 1
-                    pid = st.parent_trade_id
-                    st.current_parent_id = pid
-                    st.original_signal_bar = i
-                    st.original_signal_timestamp = str(self._stamp(i))
-                    st.original_signal_direction = int(sig)
-                    st.signal_z = float(z) if np.isfinite(z) else None
-                    st.regime_classification = {"er_t": er_t, "vol_t": vol_t, "er": self.er[i], "vol": self.vol[i]}
-                    st.entry_bar = i + 1
-                    st.scheduled_exit_bar = i + 1 + HOLD_BARS
-                    st.flip_decision_bar = None
-                    st.flip_execution_bar = None
-                    st.post_close_sleeve_equity = None
-                    st.momentum_sizing_price = None
-                    st.pending_actions.append(PendingAction(action="entry", reason="fresh_signal", due_bar=i+1,
-                                                            side=("long" if -sig > 0 else "short"),
-                                                            parent_id=pid, signal_bar=i,
-                                                            order_id=f"P{pid}-E").to_dict())
-                    self._log_signal(i, sig, "entered", pid, z, er_t, vol_t)
-                    self._log_transition(event_id, i, st.state, PositionState.PENDING_ENTRY.value, "fresh_signal", signal_bar=i, due_bar=i+1)
-                    actions.append({"action": "schedule_entry", "due_bar": i+1, "parent": pid})
-                else:
-                    self._log_signal(i, sig, "skipped_regime", None, z, er_t, vol_t)
-            elif st.state in (PositionState.PENDING_ENTRY.value, PositionState.PENDING_FLIP.value, PositionState.PENDING_EXIT.value):
-                self._log_signal(i, sig, "blocked_pending", st.current_parent_id, z, er_t, vol_t)
-        self._mark_event(event_id, i)
-        return {"status": "ok", "event_id": event_id, "bar": i, "z": z, "er_t": er_t, "vol_t": vol_t, "signal": sig, "actions": actions}
+        open_res = self.on_session_open({"bar_index": i, "open": float(row["open"]), "spread": float(row["spread"]), "date": row.get("date")})
+        close_res = self.on_bar_close({"bar_index": i, "date": row.get("date"), "open": float(row["open"]), "close": float(row["close"]), "spread": float(row["spread"])})
+        return {"bar": i, "open": open_res, "close": close_res}
 
 
 def run_strategy_c_on_series(symbol: str, rows: list[dict[str, Any]], initial_capital: float = 1.0) -> StrategyCInstrument:

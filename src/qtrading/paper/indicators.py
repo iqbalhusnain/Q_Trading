@@ -85,11 +85,14 @@ def causal_percentile_at(series: np.ndarray, i: int, window: int = PCTL_WINDOW, 
 def tercile(v: float) -> float:
     if not np.isfinite(v):
         return np.nan
-    if v <= 1 / 3:
+    # match regime_alpha.tercile: [0,1/3)=0, [1/3,2/3)=1, [2/3,1]=2
+    if 0 <= v < 1 / 3:
         return 0
-    if v <= 2 / 3:
+    if 1 / 3 <= v < 2 / 3:
         return 1
-    return 2
+    if 2 / 3 <= v <= 1:
+        return 2
+    return np.nan
 
 
 def cross_sign(z_prev: float, z_cur: float) -> int | None:

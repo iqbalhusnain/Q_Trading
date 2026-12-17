@@ -43,3 +43,14 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 - Parity: parents 439, flipped 163, no-flip 276, fills 1204; exact key/entry/exit/side/flip-field match; max return diff 0.0 pp (<=1e-8 pp).
 - USD portfolio integration (newly generated fills through verified portfolio replay): daily equity path max abs diff 1.46e-11 USD; ending equity 112109.618059 USD.
 - Next: 3C (SQLite persistence/OMS/ledger) per master plan. Do not start prospective trading.
+
+
+## 3B.1 - Production engine correctness repairs
+- Status: COMPLETE (local, pending commit)
+- Repaired sequencing: `on_session_open` accepts quote without current-session close; `on_bar_close` is canonical causal decision path; `feed_bar` uses production `session_open -> bar_close`; replay uses raw OHLC only (no injected z/regime).
+- Repaired fill confirmation: staged/simulated/confirmed fill flow; idempotent `on_fill`; unknown fill rejection; flip confirms close before momentum open; momentum sizing uses confirmed post-close equity.
+- Repaired state recovery: restores engine fill objects/IDs, pending orders, processed fill keys, deterministic counters.
+- Repaired verifier: strict real checker with alt dirs, mandatory checks, nonzero on any failure; real corruption-fixture tests.
+- Reconciliation (repaired production path): 439 parents / 163 flipped / 276 no-flip / 1204 fills; max return diff 0.0 pp; USD integration 15912 days, ending 112109.618059 USD, max abs diff 1.46e-11 USD.
+- Artifacts: `PAPER_ENGINE_REPAIR_3B1.md`, `results/paper_trading_3b1/`.
+- Next: 3C (SQLite persistence/OMS/ledger). Do not start MT5 integration/dashboard.

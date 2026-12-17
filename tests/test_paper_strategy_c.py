@@ -176,9 +176,13 @@ def test_case_no_trade_when_z_missing():
 
 def test_case_no_trade_when_regime_not_22():
     rows,_,_,_=_real_rows('EURUSD', 1500)
-    rows2=[dict(r) for r in rows]
-    for r in rows2: r['er_t']=1
-    eng=run_strategy_c_on_series('EURUSD', rows2)
+    # production engine computes regime internally; force regime to non-qualifying to assert guard.
+    from qtrading.paper.strategy_c import StrategyCInstrument
+    eng=StrategyCInstrument('EURUSD')
+    orig=eng._regime_at
+    eng._regime_at=lambda i:(1,1)
+    for row in rows: eng.feed_bar(row)
+    eng.force_close_terminal()
     assert len(eng.parents)==0
 
 
@@ -210,12 +214,20 @@ def test_case_flip_qualifies():
 
 
 def test_case_flip_does_not_qualify_regime():
-    # use modified rows where vol_t never 2 during occupied periods -> no flips
-    rows,d,er_t,vol_t=_real_rows('EURUSD', 3000)
-    rows2=[dict(r) for r in rows]
-    # force vol_t to 0 always; but keep er_t as is (entries may still happen if both 2 originally) -> no entries/flips
-    for r in rows2: r['vol_t']=0
-    eng=run_strategy_c_on_series('EURUSD', rows2)
+    # force non-qualifying regime during momentum by making regime depend on state
+    rows,_,_,_=_real_rows('EURUSD', 3000)
+    from qtrading.paper.strategy_c import StrategyCInstrument
+    eng=StrategyCInstrument('EURUSD')
+    real=eng._regime_at
+    def gated(i):
+        er_t, vol_t = real(i)
+        # disallow flips by suppressing qualifying regime when in reversal
+        if eng.st.state in ('REVERSAL','MOMENTUM'):
+            return (er_t, 0)
+        return (er_t, vol_t)
+    eng._regime_at=gated
+    for row in rows: eng.feed_bar(row)
+    eng.force_close_terminal()
     assert all(not p['flipped'] for p in eng.parents)
 
 

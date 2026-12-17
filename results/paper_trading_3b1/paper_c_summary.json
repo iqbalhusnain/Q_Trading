@@ -1,0 +1,12 @@
+{
+  "symbols": 28,
+  "parents": 439,
+  "flipped": 163,
+  "noflip": 276,
+  "fills": 1204,
+  "mean_return_pct": 0.7170160163262256,
+  "median_return_pct": 0.4660661918726383,
+  "win_rate_pct": 58.08656036446469,
+  "worst_return_pct": -18.10989643268124,
+  "avg_hold_bars": 20.0
+}
