@@ -202,6 +202,13 @@ class StrategyCInstrument:
             str(fill_id),
         ])
 
+    def _account_order_id(self, local_order_id: str) -> str:
+        # account-wide deterministic identity; local preserved for parity/audit
+        return f"{self.symbol}|{local_order_id}"
+
+    def _local_order_id(self, order_id: str) -> str:
+        return str(order_id).split("|", 1)[-1]
+
     def _fill_payload(self, *, order_id, fill_id, bar, side, qty, price, symbol=None, parent_id=None):
         return {
             "account_run_id": str(self.account_run_id),
@@ -388,7 +395,7 @@ class StrategyCInstrument:
                 st.flip_decision_bar = i
                 st.pending_actions.append(PendingAction(action="flip", reason="qualifying_repeat", due_bar=i+1,
                                                         side=None, parent_id=st.current_parent_id, signal_bar=i,
-                                                        order_id=f"P{st.current_parent_id}-X").to_dict())
+                                                        order_id=self._account_order_id(f"P{st.current_parent_id}-X")).to_dict())
                 self._log_transition(event_id, i, st.state, PositionState.PENDING_FLIP.value, "qualifying_repeat", signal_bar=i)
                 actions.append({"action": "schedule_flip", "due_bar": i+1})
             elif (i + 1) == (st.scheduled_exit_bar or -10**9) and er_t == 2 and vol_t == 2:
@@ -397,7 +404,7 @@ class StrategyCInstrument:
                 pid = st.parent_trade_id
                 st.pending_actions.append(PendingAction(action="entry_after_exit", reason="fresh_signal_after_scheduled_exit", due_bar=i+1,
                                                         side=("long" if -sig > 0 else "short"), parent_id=pid, signal_bar=i,
-                                                        order_id=f"P{pid}-E").to_dict())
+                                                        order_id=self._account_order_id(f"P{pid}-E")).to_dict())
                 st.pending_actions[-1]["signal_z"] = float(z) if np.isfinite(z) else None
                 st.pending_actions[-1]["signal_direction"] = int(sig)
                 st.pending_actions[-1]["er_t"] = er_t
@@ -418,7 +425,7 @@ class StrategyCInstrument:
                 pid = st.parent_trade_id
                 st.pending_actions.append(PendingAction(action="entry_after_exit", reason="fresh_signal_after_scheduled_exit", due_bar=i+1,
                                                         side=("long" if -sig > 0 else "short"), parent_id=pid, signal_bar=i,
-                                                        order_id=f"P{pid}-E").to_dict())
+                                                        order_id=self._account_order_id(f"P{pid}-E")).to_dict())
                 st.pending_actions[-1]["signal_z"] = float(z) if np.isfinite(z) else None
                 st.pending_actions[-1]["signal_direction"] = int(sig)
                 st.pending_actions[-1]["er_t"] = er_t
@@ -451,7 +458,7 @@ class StrategyCInstrument:
                 st.pending_actions.append(PendingAction(action="entry", reason="fresh_signal", due_bar=i+1,
                                                         side=("long" if -sig > 0 else "short"),
                                                         parent_id=pid, signal_bar=i,
-                                                        order_id=f"P{pid}-E").to_dict())
+                                                        order_id=self._account_order_id(f"P{pid}-E")).to_dict())
                 self._log_signal(i, sig, "entered", pid, z, er_t, vol_t)
                 self._log_transition(event_id, i, st.state, PositionState.PENDING_ENTRY.value, "fresh_signal", signal_bar=i, due_bar=i+1)
                 actions.append({"action": "schedule_entry", "due_bar": i+1, "parent": pid})
@@ -661,7 +668,7 @@ class StrategyCInstrument:
         side = "long" if -sig > 0 else "short"
         price = ask if side == "long" else bid
         qty = self.initial_capital / price
-        order_id = action.get("order_id") or f"P{st.current_parent_id}-E"
+        order_id = action.get("order_id") or self._account_order_id(f"P{st.current_parent_id}-E")
         staged = self._stage_order(order_id, self.symbol, "buy" if side == "long" else "sell", qty, i,
                                    {"action":"entry","parent":st.current_parent_id})
         if staged.get("status") == "duplicate":
@@ -700,8 +707,8 @@ class StrategyCInstrument:
         signal_bar = st.original_signal_bar
         sched = st.scheduled_exit_bar
         flip_bar = st.flip_decision_bar
-        close_order = f"P{parent}-X"
-        mom_order = f"P{parent}-M"
+        close_order = self._account_order_id(f"P{parent}-X")
+        mom_order = self._account_order_id(f"P{parent}-M")
         close_confirmed = self.pending_orders.get(close_order, {}).get("status") == "confirmed"
         mom_confirmed = self.pending_orders.get(mom_order, {}).get("status") == "confirmed"
         if mom_confirmed:
@@ -736,7 +743,7 @@ class StrategyCInstrument:
         # momentum only after confirmed close
         momentum_price = ask if mom_side == "buy" else bid
         mom_qty = post_close_equity / momentum_price
-        mom_order = f"P{parent}-M"
+        mom_order = self._account_order_id(f"P{parent}-M")
         staged2 = self._stage_order(mom_order, self.symbol, mom_side, mom_qty, i,
                                     {"action":"flip_open","parent":parent, "post_close_equity": post_close_equity})
         if staged2.get("status") == "duplicate":
@@ -780,7 +787,7 @@ class StrategyCInstrument:
         actual_mpe = st.momentum_sizing_price if st.flip_execution_bar is not None else None
         side_now = "long" if self.engine.pos.quantity > 0 else "short"
         tag = {"scheduled": "L", "terminal": "T"}.get(reason, "X")
-        order_id = f"P{parent}-{tag}"
+        order_id = self._account_order_id(f"P{parent}-{tag}")
         staged = self._stage_order(order_id, self.symbol, "sell" if side_now == "long" else "buy", abs(self.engine.pos.quantity), i,
                                    {"action":"exit","parent":parent,"reason":reason})
         if staged.get("status") == "duplicate":

@@ -160,7 +160,7 @@ def test_interrupted_flip_exact_recovery_persistence(tmp_path):
     bid, ask = float(row['open']), float(row['open']) + float(row['spread'])
     st=eng3.st
     close_side = 'sell' if eng3.engine.pos.quantity > 0 else 'buy'
-    close_order=f"P{parent_id}-X"
+    close_order=f"EURUSD|P{parent_id}-X"
     eng3._stage_order(close_order, eng3.symbol, close_side, abs(eng3.engine.pos.quantity), flip_exec_bar, {'action':'flip_close','parent':parent_id})
     close_fills = eng3._simulate_execute(close_order, eng3.symbol, close_side, abs(eng3.engine.pos.quantity), flip_exec_bar, bid, ask)
     post_close_equity=eng3.engine.state().equity
@@ -191,5 +191,5 @@ def test_interrupted_flip_exact_recovery_persistence(tmp_path):
     ref_ids = [(f['order_id'],f['fill_id'],f['leg'],f['bar'],float(f['price']),float(f['qty']),f['side']) for f in ref.fills if f['parent']==parent_id]
     got_ids = [(f['order_id'],f['fill_id'],f['leg'],f['bar'],float(f['price']),float(f['qty']),f['side']) for f in eng4.fills if f['parent']==parent_id]
     assert got_ids == ref_ids
-    assert len([f for f in eng4.fills if f['order_id']==f'P{parent_id}-M']) == 1
+    assert len([f for f in eng4.fills if f['order_id']==f'EURUSD|P{parent_id}-M']) == 1
     assert len([f for f in eng4.fills if f['order_id']==close_order and f['leg']=='flip_close']) == 1

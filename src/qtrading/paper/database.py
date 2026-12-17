@@ -47,14 +47,31 @@ def _validate_environment(environment: str) -> str:
 
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    conn.execute("BEGIN IMMEDIATE;")
-    try:
-        yield conn
-    except Exception:
-        conn.execute("ROLLBACK;")
-        raise
+    """Transaction context.
+
+    Supports a single outer atomic transaction. If already in a transaction,
+    uses a SAVEPOINT so callers can compose without nested BEGIN/COMMIT.
+    """
+    if conn.in_transaction:
+        sp = f"sp_{os.urandom(4).hex()}"
+        conn.execute(f"SAVEPOINT {sp};")
+        try:
+            yield conn
+        except Exception:
+            conn.execute(f"ROLLBACK TO SAVEPOINT {sp};")
+            conn.execute(f"RELEASE SAVEPOINT {sp};")
+            raise
+        else:
+            conn.execute(f"RELEASE SAVEPOINT {sp};")
     else:
-        conn.execute("COMMIT;")
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            yield conn
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        else:
+            conn.execute("COMMIT;")
 
 
 def _exec_script(conn: sqlite3.Connection, sql: str) -> None:
@@ -248,20 +265,52 @@ def _validate_financial(value: Any, *, positive: bool = False) -> float:
     return v
 
 
+def _canonical_fill_payload(*, account_run_id, symbol, parent_id, order_id, fill_id, bar, execution_ts_utc, side, qty, price, fees_usd, multiplier):
+    return {
+        "account_run_id": str(account_run_id),
+        "symbol": str(symbol),
+        "parent_id": None if parent_id is None else int(parent_id),
+        "order_id": str(order_id),
+        "fill_id": str(fill_id),
+        "bar": None if bar is None else int(bar),
+        "execution_ts_utc": None if execution_ts_utc is None else str(execution_ts_utc),
+        "side": str(side),
+        "qty": float(qty),
+        "price": float(price),
+        "fees_usd": float(fees_usd),
+        "multiplier": float(multiplier),
+    }
+
+
 def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, parent_id: int | None, order_id: str,
                 fill_id: str, bar: int | None, side: str, qty: float, price: float, event_identity: str | None = None,
-                payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Durably record a confirmed fill. Idempotent on identical identity+payload; rejects conflicts and invalid cases."""
+                payload: dict[str, Any] | None = None, execution_ts_utc: str | None = None, fees_usd: float = 0.0,
+                multiplier: float = 1.0, quote_to_usd_rate: float | None = None, realized_pnl_usd: float | None = None,
+                cash_after_usd: float | None = None, equity_after_usd: float | None = None, fx_source_json: dict[str, Any] | None = None,
+                local_order_id: str | None = None) -> dict[str, Any]:
+    """Durably record a confirmed fill. Idempotent on identical authoritative fields; rejects conflicts/invalid cases.
+
+    Payload JSON is audit metadata only and never replaces authoritative financial field validation.
+    """
     qty_v = _validate_financial(qty)
     if qty_v == 0:
         raise ValueError("zero qty")
     price_v = _validate_financial(price, positive=True)
+    fees_v = _validate_financial(fees_usd)
+    mult_v = _validate_financial(multiplier, positive=True)
     if side not in ("buy", "sell"):
         raise ValueError("invalid side")
+    if bar is not None:
+        bar = int(bar)
+    if execution_ts_utc is not None:
+        execution_ts_utc = str(execution_ts_utc)
     identity = f"{account_run_id}|{symbol}|{parent_id}|{order_id}|{fill_id}"
-    payload_json = json.dumps(payload or {"bar": bar, "side": side, "qty": qty_v, "price": price_v}, sort_keys=True)
+    auth = _canonical_fill_payload(account_run_id=account_run_id, symbol=symbol, parent_id=parent_id, order_id=order_id,
+                                   fill_id=fill_id, bar=bar, execution_ts_utc=execution_ts_utc, side=side, qty=qty_v,
+                                   price=price_v, fees_usd=fees_v, multiplier=mult_v)
+    stored_payload = {"authoritative": auth, "meta": payload or {}}
+    payload_json = json.dumps(stored_payload, sort_keys=True)
     with transaction(conn):
-        # ensure account exists
         ar = conn.execute("SELECT account_run_id FROM account_runs WHERE account_run_id=?", (account_run_id,)).fetchone()
         if ar is None:
             raise ValueError("unknown account_run_id")
@@ -269,33 +318,49 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
         if order is None:
             _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
                              order_id=order_id, fill_id=fill_id, category="unknown_order_id",
-                             expected=None, received={"payload": json.loads(payload_json)}, resolution_status="rejected")
+                             expected=None, received=stored_payload, resolution_status="rejected")
             return {"status": "rejected", "reason": "unknown_order_id"}
         if order["status"] == "REJECTED":
             _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
                              order_id=order_id, fill_id=fill_id, category="rejected_order_cannot_accept_fill",
-                             expected={"status": "PENDING"}, received={"status": order["status"], "payload": json.loads(payload_json)},
+                             expected={"status": "PENDING"}, received={"status": order["status"], "authoritative": auth},
                              resolution_status="rejected")
             return {"status": "rejected", "reason": "rejected_order_cannot_accept_fill"}
-        if order["status"] == "CONFIRMED":
-            # same order cannot receive second financial fill (full-fill-only model)
-            existing = conn.execute("SELECT * FROM fills WHERE account_run_id=? AND order_id=?", (account_run_id, order_id)).fetchone()
-            if existing is not None and existing["fill_id"] == fill_id:
-                # identical identity - check payload
-                existing_payload = json.loads(existing["payload_json"])
-                new_payload = json.loads(payload_json)
-                if existing_payload != new_payload:
+        if order["parent_id"] is not None and parent_id is None:
+            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
+                             order_id=order_id, fill_id=fill_id, category="missing_parent_id",
+                             expected={"parent_id": order["parent_id"]}, received={"parent_id": parent_id}, resolution_status="rejected")
+            return {"status": "rejected", "reason": "missing_parent_id"}
+
+        existing_for_order = conn.execute("SELECT * FROM fills WHERE account_run_id=? AND order_id=?", (account_run_id, order_id)).fetchone()
+        if order["status"] == "CONFIRMED" or existing_for_order is not None:
+            if existing_for_order is not None and existing_for_order["fill_id"] == fill_id:
+                existing_payload = json.loads(existing_for_order["payload_json"])
+                existing_auth = existing_payload.get("authoritative")
+                if existing_auth is None:
+                    existing_auth = {
+                        "account_run_id": str(account_run_id), "symbol": str(symbol),
+                        "parent_id": None if existing_for_order["parent_id"] is None else int(existing_for_order["parent_id"]),
+                        "order_id": str(order_id), "fill_id": str(fill_id),
+                        "bar": None if existing_payload.get("bar") is None else int(existing_payload.get("bar")),
+                        "execution_ts_utc": None,
+                        "side": str(existing_payload.get("side")),
+                        "qty": float(existing_payload.get("qty")),
+                        "price": float(existing_payload.get("price")),
+                        "fees_usd": 0.0, "multiplier": 1.0,
+                    }
+                if existing_auth != auth:
                     _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
                                      order_id=order_id, fill_id=fill_id, category="conflicting_fill_identity",
-                                     expected=existing_payload, received=new_payload, resolution_status="rejected")
+                                     expected=existing_auth, received=auth, resolution_status="rejected")
                     return {"status": "rejected", "reason": "conflicting_fill_identity"}
                 return {"status": "duplicate"}
             _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
                              order_id=order_id, fill_id=fill_id, category="completed_order_new_fill",
-                             expected={"order_id": order_id, "existing_fill_id": existing["fill_id"] if existing else None},
-                             received=json.loads(payload_json), resolution_status="rejected")
+                             expected={"order_id": order_id, "existing_fill_id": existing_for_order["fill_id"] if existing_for_order else None},
+                             received=auth, resolution_status="rejected")
             return {"status": "rejected", "reason": "completed_order_new_fill"}
-        # validate against order
+
         if str(order["symbol"]) != str(symbol):
             _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
                              order_id=order_id, fill_id=fill_id, category="symbol_mismatch",
@@ -316,37 +381,44 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
                              order_id=order_id, fill_id=fill_id, category="parent_mismatch",
                              expected={"parent_id": order["parent_id"]}, received={"parent_id": parent_id}, resolution_status="rejected")
             return {"status": "rejected", "reason": "parent_mismatch"}
-        # existing identity?
+
         existing = conn.execute(
             "SELECT * FROM fills WHERE account_run_id=? AND symbol=? AND parent_id IS ? AND order_id=? AND fill_id=?",
             (account_run_id, symbol, parent_id, order_id, fill_id),
         ).fetchone()
         if existing is not None:
             existing_payload = json.loads(existing["payload_json"])
-            new_payload = json.loads(payload_json)
-            if existing_payload != new_payload:
+            existing_auth = existing_payload.get("authoritative")
+            if existing_auth is None:
+                existing_auth = {
+                    "account_run_id": str(account_run_id), "symbol": str(symbol),
+                    "parent_id": None if parent_id is None else int(parent_id),
+                    "order_id": str(order_id), "fill_id": str(fill_id),
+                    "bar": None if existing_payload.get("bar") is None else int(existing_payload.get("bar")),
+                    "execution_ts_utc": None,
+                    "side": str(existing_payload.get("side")),
+                    "qty": float(existing_payload.get("qty")),
+                    "price": float(existing_payload.get("price")),
+                    "fees_usd": 0.0, "multiplier": 1.0,
+                }
+            if existing_auth != auth:
                 _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
                                  order_id=order_id, fill_id=fill_id, category="conflicting_fill_identity",
-                                 expected=existing_payload, received=new_payload, resolution_status="rejected")
+                                 expected=existing_auth, received=auth, resolution_status="rejected")
                 return {"status": "rejected", "reason": "conflicting_fill_identity"}
             return {"status": "duplicate"}
-        # one confirmed fill per order (full fill only)
-        existing_for_order = conn.execute("SELECT fill_id FROM fills WHERE account_run_id=? AND order_id=?", (account_run_id, order_id)).fetchone()
-        if existing_for_order is not None:
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="completed_order_new_fill",
-                             expected={"existing_fill_id": existing_for_order["fill_id"]}, received=json.loads(payload_json),
-                             resolution_status="rejected")
-            return {"status": "rejected", "reason": "completed_order_new_fill"}
 
         conn.execute(
-            """INSERT INTO fills(account_run_id,symbol,parent_id,order_id,fill_id,bar,side,qty,price,event_identity,payload_json,created_at_utc)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (account_run_id, symbol, parent_id, order_id, fill_id, bar, side, qty_v, price_v, event_identity or identity, payload_json, utc_now()),
+            """INSERT INTO fills(account_run_id,symbol,parent_id,order_id,fill_id,bar,side,qty,price,event_identity,payload_json,created_at_utc,
+                   local_order_id,execution_ts_utc,fees_usd,multiplier,quote_to_usd_rate,realized_pnl_usd,cash_after_usd,equity_after_usd,fx_source_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (account_run_id, symbol, parent_id, order_id, fill_id, bar, side, qty_v, price_v, event_identity or identity, payload_json, utc_now(),
+             local_order_id, execution_ts_utc, fees_v, mult_v, quote_to_usd_rate, realized_pnl_usd, cash_after_usd, equity_after_usd,
+             json.dumps(fx_source_json, sort_keys=True) if fx_source_json is not None else None),
         )
         conn.execute("UPDATE orders SET status='CONFIRMED', confirmed_fill_id=?, confirmed_at_utc=? WHERE account_run_id=? AND order_id=?",
                      (fill_id, utc_now(), account_run_id, order_id))
-        return {"status": "ok"}
+        return {"status": "ok", "identity": identity, "authoritative": auth}
 
 
 def _insert_incident(conn: sqlite3.Connection, *, account_run_id: str, event_identity: str | None, symbol: str | None,

@@ -1,7 +1,7 @@
 """Versioned SQLite migrations for paper trading (3C.1)."""
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (1, "initial_3c1_schema", r"""
@@ -278,5 +278,41 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         heartbeat_utc TEXT NOT NULL,
         FOREIGN KEY (account_run_id) REFERENCES account_runs(account_run_id) ON DELETE CASCADE
     );
+    """),
+    (2, "accounting_3c2", r"""
+    ALTER TABLE orders ADD COLUMN local_order_id TEXT;
+    ALTER TABLE orders ADD COLUMN local_parent_id INTEGER;
+    ALTER TABLE orders ADD COLUMN leg TEXT;
+    ALTER TABLE orders ADD COLUMN execution_ts_utc TEXT;
+    ALTER TABLE orders ADD COLUMN quote_to_usd_rate REAL;
+    ALTER TABLE orders ADD COLUMN fx_source_json TEXT;
+
+    ALTER TABLE fills ADD COLUMN local_order_id TEXT;
+    ALTER TABLE fills ADD COLUMN execution_ts_utc TEXT;
+    ALTER TABLE fills ADD COLUMN fees_usd REAL NOT NULL DEFAULT 0.0;
+    ALTER TABLE fills ADD COLUMN multiplier REAL NOT NULL DEFAULT 1.0;
+    ALTER TABLE fills ADD COLUMN quote_to_usd_rate REAL;
+    ALTER TABLE fills ADD COLUMN realized_pnl_usd REAL;
+    ALTER TABLE fills ADD COLUMN cash_after_usd REAL;
+    ALTER TABLE fills ADD COLUMN equity_after_usd REAL;
+    ALTER TABLE fills ADD COLUMN fx_source_json TEXT;
+
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_fills_one_per_order ON fills(account_run_id, order_id);
+    CREATE INDEX IF NOT EXISTS idx_orders_local ON orders(account_run_id, symbol, local_order_id);
+
+    ALTER TABLE cash_ledger ADD COLUMN event_identity TEXT;
+    ALTER TABLE cash_ledger ADD COLUMN realized_pnl_usd REAL;
+    ALTER TABLE cash_ledger ADD COLUMN fees_usd REAL;
+    ALTER TABLE cash_ledger ADD COLUMN balance_after_usd REAL;
+    CREATE INDEX IF NOT EXISTS idx_cash_event ON cash_ledger(account_run_id, event_identity);
+
+    ALTER TABLE positions ADD COLUMN side TEXT;
+    ALTER TABLE positions ADD COLUMN realized_pnl_usd REAL NOT NULL DEFAULT 0.0;
+    ALTER TABLE positions ADD COLUMN fees_usd REAL NOT NULL DEFAULT 0.0;
+    ALTER TABLE positions ADD COLUMN multiplier REAL NOT NULL DEFAULT 1.0;
+
+    ALTER TABLE parent_trades ADD COLUMN local_parent_id INTEGER;
+    ALTER TABLE parent_trades ADD COLUMN opened_at_utc TEXT;
+    ALTER TABLE parent_trades ADD COLUMN closed_at_utc TEXT;
     """),
 ]

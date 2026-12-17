@@ -1,0 +1,9 @@
+{
+  "initial_equity": 100000.0,
+  "after_trade_cash": 100001.0,
+  "realized_usd_pnl": 0.9999999999999987,
+  "restart_cash": 100001.0,
+  "positions": {
+    "EURUSD": 0.0
+  }
+}

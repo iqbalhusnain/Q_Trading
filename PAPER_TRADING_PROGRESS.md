@@ -75,3 +75,16 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 - Tests added: `tests/test_paper_database.py`, `tests/test_paper_fill_persistence.py` (real temp file-backed SQLite DBs; includes separate-process single-writer contention and unexpected-termination writer-lock recovery; duplicate after restart; integrity checks).
 - NOT DONE (resume at 3C.2): persistent USD account/OMS/ledger/portfolio/valuation/reconciliation, independent account verifier (`scripts/check_paper_account.py`), historical portfolio replay into isolated SQLite DB + parity vs `results/portfolio_2c/*`, crash-recovery subprocess checkpoints, backup/restore automation, 3C.3-3C.5 docs/evidence.
 - Safety: no MT5 integration/dashboard/launchers/prospective observation; no broker order submission; DB/WAL/SHM/private runtime artifacts gitignored.
+
+## 3C.2 - Persistent USD portfolio account and order management (PARTIAL)
+- Status: PARTIAL (core 3C.2 risk fixes + account foundation committed; full 3C.2 acceptance not complete)
+- Completed:
+  - DB migration v2: accounting columns + ux_fills_one_per_order unique index (DB-level full-fill invariant).
+  - database.record_fill() authoritative-field comparison (payload JSON audit-only), missing-parent rejection, account-wide order identity support, savepoint-aware transactions for outer atomic accounting.
+  - order_manager.account_order_id() deterministic account-wide IDs ({symbol}|{local_order_id}) with local IDs preserved.
+  - New modules: src/qtrading/paper/account.py (PortfolioAccount create/open/reload/apply_fill atomic accounting, daily valuation persistence), aluation.py, portfolio.py, ledger.py, order_manager.py.
+  - Tests: 	ests/test_paper_account_3c2.py (schema v2, cross-instrument same-parent order collision, authoritative-field conflict despite unchanged payload, missing-parent rejection, atomic rollback, reopen without reset, long-profit accounting+restart, duplicate fill after reopen no double-apply).
+  - Evidence/spec: PAPER_ACCOUNT_SPEC.md, PAPER_ACCOUNT_3C2_REPORT.md, 
+esults/paper_trading_3c2/synthetic_demo_summary.json.
+- NOT DONE (resume at 3C.2 completion / 3C.3): full 28-instrument StrategyC->persistent portfolio coordinator integration, full required 34-case deterministic matrix, end-to-end synthetic portfolio demo with all required instruments/flip/restart table, full historical replay into SQLite, independent account verifier, backup/restore, corruption suite, 3C.3+ deliverables.
+- Safety: no MT5/dashboard/launchers/prospective activation; no broker order submission.

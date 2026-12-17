@@ -81,32 +81,32 @@ def test_fill_validation_cases():
 
     # wrong symbol rejected (use a pending-like scenario by creating staged order)
     eng2 = StrategyCInstrument('EURUSD')
-    eng2._stage_order('P1-E','EURUSD','buy',1.0,10,{'action':'entry','parent':1})
-    bad_sym = eng2.on_fill({'order_id':'P1-E','fill_id':'Fsym','bar':10,'side':'buy','qty':1.0,'price':1.1,'symbol':'GBPUSD','parent_id':1})
+    eng2._stage_order('EURUSD|P1-E','EURUSD','buy',1.0,10,{'action':'entry','parent':1})
+    bad_sym = eng2.on_fill({'order_id':'EURUSD|P1-E','fill_id':'Fsym','bar':10,'side':'buy','qty':1.0,'price':1.1,'symbol':'GBPUSD','parent_id':1})
     assert bad_sym['status']=='rejected' and bad_sym['reason']=='symbol_mismatch'
-    assert eng2.pending_orders['P1-E']['status']=='pending'
+    assert eng2.pending_orders['EURUSD|P1-E']['status']=='pending'
 
     # wrong direction
-    bad_dir = eng2.on_fill({'order_id':'P1-E','fill_id':'Fdir','bar':10,'side':'sell','qty':-1.0,'price':1.1,'symbol':'EURUSD','parent_id':1})
+    bad_dir = eng2.on_fill({'order_id':'EURUSD|P1-E','fill_id':'Fdir','bar':10,'side':'sell','qty':-1.0,'price':1.1,'symbol':'EURUSD','parent_id':1})
     assert bad_dir['status']=='rejected' and bad_dir['reason']=='direction_mismatch'
 
     # wrong quantity
-    bad_qty = eng2.on_fill({'order_id':'P1-E','fill_id':'Fqty','bar':10,'side':'buy','qty':2.0,'price':1.1,'symbol':'EURUSD','parent_id':1})
+    bad_qty = eng2.on_fill({'order_id':'EURUSD|P1-E','fill_id':'Fqty','bar':10,'side':'buy','qty':2.0,'price':1.1,'symbol':'EURUSD','parent_id':1})
     assert bad_qty['status']=='rejected' and bad_qty['reason']=='quantity_mismatch'
 
     # invalid/nonfinite/nonpositive price
-    bad_px = eng2.on_fill({'order_id':'P1-E','fill_id':'Fpx0','bar':10,'side':'buy','qty':1.0,'price':0.0,'symbol':'EURUSD','parent_id':1})
+    bad_px = eng2.on_fill({'order_id':'EURUSD|P1-E','fill_id':'Fpx0','bar':10,'side':'buy','qty':1.0,'price':0.0,'symbol':'EURUSD','parent_id':1})
     assert bad_px['status']=='rejected' and bad_px['reason']=='invalid_price'
-    bad_px2 = eng2.on_fill({'order_id':'P1-E','fill_id':'Fpxnan','bar':10,'side':'buy','qty':1.0,'price':float('nan'),'symbol':'EURUSD','parent_id':1})
+    bad_px2 = eng2.on_fill({'order_id':'EURUSD|P1-E','fill_id':'Fpxnan','bar':10,'side':'buy','qty':1.0,'price':float('nan'),'symbol':'EURUSD','parent_id':1})
     assert bad_px2['status']=='rejected' and bad_px2['reason']=='invalid_price'
 
     # wrong parent
-    bad_parent = eng2.on_fill({'order_id':'P1-E','fill_id':'Fparent','bar':10,'side':'buy','qty':1.0,'price':1.1,'symbol':'EURUSD','parent_id':999})
+    bad_parent = eng2.on_fill({'order_id':'EURUSD|P1-E','fill_id':'Fparent','bar':10,'side':'buy','qty':1.0,'price':1.1,'symbol':'EURUSD','parent_id':999})
     assert bad_parent['status']=='rejected' and bad_parent['reason']=='parent_mismatch'
 
     # previously rejected order cannot accept fills
-    eng2.pending_orders['P1-E']['status'] = 'rejected'
-    bad_rej = eng2.on_fill({'order_id':'P1-E','fill_id':'Frej','bar':10,'side':'buy','qty':1.0,'price':1.1,'symbol':'EURUSD','parent_id':1})
+    eng2.pending_orders['EURUSD|P1-E']['status'] = 'rejected'
+    bad_rej = eng2.on_fill({'order_id':'EURUSD|P1-E','fill_id':'Frej','bar':10,'side':'buy','qty':1.0,'price':1.1,'symbol':'EURUSD','parent_id':1})
     assert bad_rej['status']=='rejected' and bad_rej['reason']=='rejected_order_cannot_accept_fill'
 
 
@@ -128,7 +128,7 @@ def test_interrupted_flip_after_close_before_momentum_exact_recovery():
     bid, ask = float(row['open']), float(row['open']) + float(row['spread'])
     st=eng3.st
     close_side = 'sell' if eng3.engine.pos.quantity > 0 else 'buy'
-    close_order=f"P{parent_id}-X"
+    close_order=f"EURUSD|P{parent_id}-X"
     eng3._stage_order(close_order, eng3.symbol, close_side, abs(eng3.engine.pos.quantity), flip_exec_bar, {'action':'flip_close','parent':parent_id})
     close_fills = eng3._simulate_execute(close_order, eng3.symbol, close_side, abs(eng3.engine.pos.quantity), flip_exec_bar, bid, ask)
     post_close_equity=eng3.engine.state().equity
@@ -146,7 +146,7 @@ def test_interrupted_flip_after_close_before_momentum_exact_recovery():
 
     close_rows = [f for f in eng4.fills if f['order_id']==close_order and f['leg']=='flip_close']
     assert len(close_rows) == 1
-    mom = [f for f in eng4.fills if f['order_id']==f'P{parent_id}-M']
+    mom = [f for f in eng4.fills if f['order_id']==f'EURUSD|P{parent_id}-M']
     assert len(mom) == 1
 
     ref_ids = [(f['order_id'],f['fill_id'],f['leg'],f['bar'],float(f['price']),float(f['qty']),f['side']) for f in ref.fills if f['parent']==parent_id]
@@ -176,9 +176,9 @@ def test_synthetic_interrupted_flip_public_interface():
     # Entry fill at bar 5 (simulated via normal engine execution path).
     from qtrading.execution.engine import ExecutionEngine, Order
     eng.engine = ExecutionEngine(initial_capital=1.0, max_leverage=1e9)
-    eng.engine.submit(Order('P1-E','SYN','buy',1.0, submitted_at=4))
+    eng.engine.submit(Order('SYN|P1-E','SYN','buy',1.0, submitted_at=4))
     entry_fills = eng.engine.execute(5, 100.0, 100.1)
-    eng.pending_orders['P1-E'] = {'order_id':'P1-E','symbol':'SYN','side':'buy','qty':1.0,'bar':5,'status':'pending','meta':{'action':'entry','parent':1}}
+    eng.pending_orders['SYN|P1-E'] = {'order_id':'SYN|P1-E','symbol':'SYN','side':'buy','qty':1.0,'bar':5,'status':'pending','meta':{'action':'entry','parent':1}}
     for f in entry_fills:
         eng._confirm_sim_fill(f, 1, 4, 'entry', 'entry', 5, original_sched=25)
     eng.st.state = 'PENDING_FLIP'
@@ -190,11 +190,11 @@ def test_synthetic_interrupted_flip_public_interface():
     eng.st.flip_decision_bar = 6
     eng.st.position_qty = 1.0
     eng.st.position_side = 'long'
-    eng.st.pending_actions = [{'action':'flip','reason':'qualifying_repeat','due_bar':10,'side':None,'qty':None,'parent_id':1,'signal_bar':6,'order_id':'P1-X'}]
+    eng.st.pending_actions = [{'action':'flip','reason':'qualifying_repeat','due_bar':10,'side':None,'qty':None,'parent_id':1,'signal_bar':6,'order_id':'SYN|P1-X'}]
 
     # Confirm reversal close (fill) but do NOT open momentum => interruption point.
-    eng._stage_order('P1-X','SYN','sell',1.0,10,{'action':'flip_close','parent':1})
-    close_fills = eng._simulate_execute('P1-X','SYN','sell',1.0,10, 101.0, 101.1)
+    eng._stage_order('SYN|P1-X','SYN','sell',1.0,10,{'action':'flip_close','parent':1})
+    close_fills = eng._simulate_execute('SYN|P1-X','SYN','sell',1.0,10, 101.0, 101.1)
     post_close_equity = eng.engine.state().equity
     for f in close_fills:
         eng._confirm_sim_fill(f, 1, 4, 'flip_close', 'flip_close', 10,
@@ -210,13 +210,13 @@ def test_synthetic_interrupted_flip_public_interface():
     res = eng2.on_session_open({'bar_index':10,'open':101.0,'spread':0.1,'date':'2020-01-11'})
     assert res['status'] == 'ok'
     # momentum should now be opened exactly once; close not duplicated
-    mom = [f for f in eng2.fills if f['order_id']=='P1-M']
+    mom = [f for f in eng2.fills if f['order_id']=='SYN|P1-M']
     assert len(mom) == 1
-    close_rows = [f for f in eng2.fills if f['order_id']=='P1-X' and f['leg']=='flip_close']
+    close_rows = [f for f in eng2.fills if f['order_id']=='SYN|P1-X' and f['leg']=='flip_close']
     assert len(close_rows) == 1
     # idempotent: processing same open again should be duplicate/no-op
     res2 = eng2.on_session_open({'bar_index':10,'open':101.0,'spread':0.1,'date':'2020-01-11'})
     assert res2['status'] == 'duplicate'
-    assert len([f for f in eng2.fills if f['order_id']=='P1-X' and f['leg']=='flip_close']) == 1
-    assert len([f for f in eng2.fills if f['order_id']=='P1-M']) == 1
+    assert len([f for f in eng2.fills if f['order_id']=='SYN|P1-X' and f['leg']=='flip_close']) == 1
+    assert len([f for f in eng2.fills if f['order_id']=='SYN|P1-M']) == 1
 
