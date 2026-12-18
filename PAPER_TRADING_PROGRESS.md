@@ -142,5 +142,13 @@ Baseline: 6878f30a2a1e71f916fa431528581f28b2f3171d (3C.2 partial).
 - Tests: `tests/test_paper_coordinator_real_lifecycle.py` 2 passed; coordinator repairs/portfolio/lifecycle set 9 passed; targeted paper subset 48 passed, 2 warnings. Full repo suite: **301 passed, 2 warnings** (`python -m pytest -q`).
 - Evidence: `PAPER_COORDINATOR_REPAIR_REPORT.md`, `results/paper_trading_3c2b/repair_evidence.json`.
 
+### 3C.2B.3 final coordinator integrity repairs (this session)
+- Baseline: `6ee37fc4eade4e327054efa89ffa003ae5924d55`.
+- Defect 1 fixed: fill + strategy-state persistence is atomic (same SQLite transaction via `apply_fill` `before_commit`); on injected strategy-persistence failure no half-applied event remains. Failure injection passed for fresh entry, reversal closure, momentum open (between flip legs), scheduled liquidation, shared-open exit+reentry; resume safe with no duplicate fills.
+- Defect 2 fixed: shared-open reentry transfers canonical signal metadata on confirmed entry (no stale 610/+1 carryover). Extended synthetic fixture through bar 652: 8 fills, 2 completed parents, final cash 99997.31495254203 USD reconciled to arithmetic; restart after shared-open handover (631) and during second momentum leg (634) matched uninterrupted.
+- Defect 3 fixed: `on_open` rejects missing/invalid/crossed/nonfinite/nonpositive/future/stale-policy quotes (no fabrication from open), records durable accounting incident, preserves pending action for first valid quote.
+- Tests: `tests/test_paper_coordinator_integrity.py` 9 passed; targeted regression 39 passed (2 warnings); full repo 310 passed, 2 warnings.
+- Evidence: `results/paper_trading_3c2b/integrity_evidence.json`, `PAPER_COORDINATOR_REPAIR_REPORT.md`.
+
 ### Next step
 - Complete remaining 3C.2B evidence/demo (chronological ledger + full synthetic scenario evidence pack), full coordinator/StrategyC parity proof beyond this exact case, then 3C.3. No MT5/dashboard/backup/prospective activation.

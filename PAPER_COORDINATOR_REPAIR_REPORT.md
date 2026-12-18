@@ -35,3 +35,27 @@ Repaired PortfolioCoordinator so the exact required synthetic EURUSD lifecycle r
 - Full required 3C.2B test matrix and final report evidence.
 - 3C.3+ (independent verifier, historical replay into SQLite, corruption suite, full crash-recovery matrix, backup/restore automation).
 - No MT5 integration/dashboard/launchers/prospective activation.
+
+
+## 3C.2B.3 Final coordinator integrity repairs (baseline 6ee37fc)
+
+### Defect 1 - atomic strategy/financial persistence
+- Failed before (independent repro): crash/trigger between fill commit and strategy persistence left account position -3365.779447204384 / strategy PENDING_ENTRY qty 0 / fills=1.
+- Fix: `PortfolioAccount.apply_fill` supports `manage_tx` + `before_commit`; coordinator speculatively applies strategy state and persists strategy state in the same DB transaction as the financial fill; on failure restores in-memory strategy and relies on DB rollback/reload. Pending actions are consumed on confirmed execution (flip -> `flip_open_pending` marker) so interruption between flip legs resumes without duplicate fills.
+- Passed after (failure injection): A fresh entry, B reversal closure, C momentum open (between flip legs), D scheduled liquidation, E shared-open exit+reentry. Each case: immediate in-memory == reopened DB state; no half-applied event; resume from failed bar produced same fills/state as uninterrupted.
+
+### Defect 2 - shared-open re-entry stale signal metadata
+- Failed before: after shared-open exit+reentry (bar 631) coordinator kept original_signal_bar=610 / original_signal_direction=+1, blocking valid second-parent flip.
+- Fix: entry pending action carries canonical signal metadata; `_apply_strategy_state` applies it on confirmed entry and clears flip fields; flip pending action transformed to resumable `flip_open_pending` only after confirmed flip close.
+- Passed after: extended synthetic fixture (through bar 652) produced 8 fills / 2 completed parents. Second entry metadata: original_signal_bar=630, original_signal_direction=-1, scheduled_exit_bar=651, current_parent_id=2. Restart after shared-open handover (631) and during second momentum leg (634) matched uninterrupted.
+
+### Defect 3 - missing/invalid bid/ask must never be fabricated
+- Failed before: missing bid/ask fabricated from `open` (zero spread), producing a confirmed fill/position.
+- Fix: `on_open` requires explicit valid bid/ask (no open fallback), rejects missing/nonfinite/nonpositive/crossed/invalid/future timestamp/stale-under-policy; records durable `accounting_incidents` quote incident; leaves pending actions unconsumed so overdue actions execute at first valid quote.
+- Passed after: missing bid+ask produced no fill/position/cash change + durable incident; subsequent valid quote executed; duplicate delivery did not double-fill. Invalid cases rejected (missing bid, missing ask, NaN, inf, zero, negative, crossed, future timestamp).
+
+### Evidence
+- `results/paper_trading_3c2b/integrity_evidence.json`
+- New tests: `tests/test_paper_coordinator_integrity.py` (9 passed)
+- Targeted regression: 39 passed, 2 warnings
+- Full repo: 310 passed, 2 warnings

@@ -317,8 +317,11 @@ class PortfolioAccount:
                    is_flip_open: bool = False, initial_allocated_usd: float | None = None,
                    extra_ledger_entries: list[dict[str, Any]] | None = None,
                    bid: float | None = None, ask: float | None = None,
-                   valuation_marks: dict[str, dict[str, Any]] | None = None, valuation_date: str | None = None) -> dict[str, Any]:
-        """Apply one confirmed fill atomically. Entire financial event rolls back on failure."""
+                   valuation_marks: dict[str, dict[str, Any]] | None = None, valuation_date: str | None = None,
+                   manage_tx: bool = True, before_commit: Any = None) -> dict[str, Any]:
+        """Apply one confirmed fill atomically. Entire financial event rolls back on failure.
+        manage_tx=False: caller owns BEGIN/COMMIT/ROLLBACK. on reject/duplicate returns status without rollback.
+        before_commit: callback invoked after financial state is applied, before COMMIT."""
         side = str(side)
         if side not in ("buy", "sell"):
             raise ValueError("invalid side")
@@ -331,7 +334,8 @@ class PortfolioAccount:
 
         before = self._snapshot_state()
         try:
-            self.conn.execute("BEGIN IMMEDIATE")
+            if manage_tx:
+                self.conn.execute("BEGIN IMMEDIATE")
             try:
                 # lock/reload authoritative state inside outer tx
                 self.reload()
@@ -379,8 +383,9 @@ class PortfolioAccount:
                 )
                 is_risk_increasing = is_entry or is_flip_open
                 if equity_status != "complete" and is_risk_increasing:
-                    self.conn.execute("ROLLBACK")
-                    self.reload()
+                    if manage_tx:
+                        self.conn.execute("ROLLBACK")
+                        self.reload()
                     return {"status": "rejected", "reason": "incomplete_valuation", "equity_status": equity_status, "equity_after_usd": None}
 
                 # DB fill (authoritative) - nested savepoint, but same outer tx
@@ -394,22 +399,24 @@ class PortfolioAccount:
                              "equity_status": equity_status, "unrealized_usd_after": unreal_after},
                 )
                 if fill_res.get("status") == "duplicate":
-                    self.conn.execute("ROLLBACK")
-                    self.reload()
+                    if manage_tx:
+                        self.conn.execute("ROLLBACK")
+                        self.reload()
                     return {"status": "duplicate", "fill": fill_res}
                 if fill_res.get("status") == "rejected":
                     incident = fill_res.get("incident")
-                    self.conn.execute("ROLLBACK")
-                    # persist incident durably outside rolled-back financial tx
-                    if incident:
-                        try:
-                            record_incident(self.conn, account_run_id=incident["account_run_id"], event_identity=incident.get("event_identity"),
-                                            symbol=incident.get("symbol"), order_id=incident.get("order_id"), fill_id=incident.get("fill_id"),
-                                            category=incident["category"], expected=incident.get("expected"), received=incident.get("received"),
-                                            resolution_status=incident.get("resolution_status", "rejected"), dedupe=True)
-                        except Exception:
-                            pass
-                    self.reload()
+                    if manage_tx:
+                        self.conn.execute("ROLLBACK")
+                        # persist incident durably outside rolled-back financial tx
+                        if incident:
+                            try:
+                                record_incident(self.conn, account_run_id=incident["account_run_id"], event_identity=incident.get("event_identity"),
+                                                symbol=incident.get("symbol"), order_id=incident.get("order_id"), fill_id=incident.get("fill_id"),
+                                                category=incident["category"], expected=incident.get("expected"), received=incident.get("received"),
+                                                resolution_status=incident.get("resolution_status", "rejected"), dedupe=True)
+                            except Exception:
+                                pass
+                        self.reload()
                     return {"status": "rejected", "fill": fill_res}
 
                 if self._fault_hook: self._fault_hook('after_fill_insert')
@@ -542,12 +549,16 @@ class PortfolioAccount:
                 # persist account state
                 if self._fault_hook: self._fault_hook('before_account_state_persist')
                 self._persist_state()
-                self.conn.execute("COMMIT")
+                if before_commit is not None:
+                    before_commit()
+                if manage_tx:
+                    self.conn.execute("COMMIT")
             except Exception:
-                try:
-                    self.conn.execute("ROLLBACK")
-                except Exception:
-                    pass
+                if manage_tx:
+                    try:
+                        self.conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
                 raise
 
             return {

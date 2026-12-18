@@ -1,0 +1,139 @@
+{
+  "assignment": "3C.2B.3",
+  "baseline": "6ee37fc4eade4e327054efa89ffa003ae5924d55",
+  "defects_fixed": [
+    "atomic_strategy_financial_persistence",
+    "shared_open_reentry_stale_signal_metadata",
+    "missing_bid_ask_not_fabricated"
+  ],
+  "evidence": {
+    "atomic_failure_injection": {
+      "A_fresh_entry": {
+        "failed_fill_committed": false,
+        "db_fills": 0,
+        "resumed_fills": 4,
+        "state_consistent": true
+      },
+      "B_reversal_closure": {
+        "failed_fill_committed": false,
+        "db_fills": 1,
+        "resumed_fills": 4,
+        "state_consistent": true
+      },
+      "C_momentum_open_between_flip_legs": {
+        "flip_close_committed": true,
+        "flip_open_committed": false,
+        "db_fills": 2,
+        "resumed_fills": 4,
+        "state_consistent": true
+      },
+      "D_scheduled_liquidation": {
+        "failed_fill_committed": false,
+        "db_fills": 3,
+        "resumed_fills": 4,
+        "state_consistent": true
+      },
+      "E_shared_open_exit_and_reentry": {
+        "exit_committed": true,
+        "reentry_committed": false,
+        "db_fills": 4,
+        "resumed_fills": 8,
+        "state_consistent": true
+      }
+    },
+    "extended_two_parent_eight_fills": {
+      "fills": [
+        {
+          "bar": 611,
+          "side": "sell",
+          "price": 1.0611,
+          "parent": 1,
+          "action": "entry"
+        },
+        {
+          "bar": 614,
+          "side": "buy",
+          "price": 1.0616,
+          "parent": 1,
+          "action": "flip_close"
+        },
+        {
+          "bar": 614,
+          "side": "buy",
+          "price": 1.0616,
+          "parent": 1,
+          "action": "flip_open"
+        },
+        {
+          "bar": 631,
+          "side": "sell",
+          "price": 1.0631,
+          "parent": 1,
+          "action": "exit"
+        },
+        {
+          "bar": 631,
+          "side": "buy",
+          "price": 1.0633,
+          "parent": 2,
+          "action": "entry"
+        },
+        {
+          "bar": 634,
+          "side": "sell",
+          "price": 1.0634,
+          "parent": 2,
+          "action": "flip_close"
+        },
+        {
+          "bar": 634,
+          "side": "sell",
+          "price": 1.0634,
+          "parent": 2,
+          "action": "flip_open"
+        },
+        {
+          "bar": 651,
+          "side": "buy",
+          "price": 1.0653,
+          "parent": 2,
+          "action": "exit"
+        }
+      ],
+      "final_cash_usd": 99997.31495254203,
+      "independent_expected_final_cash_usd": 99997.31495254203,
+      "max_discrepancy_usd": 1e-09,
+      "second_parent_metadata_after_entry": {
+        "original_signal_bar": 630,
+        "original_signal_direction": -1,
+        "scheduled_exit_bar": 651,
+        "current_parent_id": 2
+      }
+    },
+    "restart_comparison": {
+      "shared_open_handover_bar_631": "match_uninterrupted",
+      "second_momentum_leg_bar_634": "match_uninterrupted"
+    },
+    "missing_quote_rejection": {
+      "missing_bid_ask": "rejected_no_fill_no_position_no_cash_change",
+      "invalid_cases_rejected": [
+        "missing_bid",
+        "missing_ask",
+        "nan",
+        "inf",
+        "zero",
+        "negative",
+        "crossed",
+        "future_timestamp"
+      ],
+      "durable_incident_recorded": true,
+      "subsequent_valid_quote_executes": true,
+      "duplicate_delivery_no_double_fill": true
+    }
+  },
+  "tests": {
+    "integrity_suite": "9 passed",
+    "targeted_regression": "39 passed, 2 warnings",
+    "full_repo": "310 passed, 2 warnings"
+  }
+}
