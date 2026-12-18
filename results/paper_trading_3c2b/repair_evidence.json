@@ -1,0 +1,36 @@
+{
+  "assignment": "3C.2B.2",
+  "status": "partial_pass_lifecycle_repro",
+  "genuine_lifecycle_test": {
+    "standalone_reference_fills": 4,
+    "coordinator_fills": 4,
+    "final_equity_usd": 100003.3610237302,
+    "max_discrepancy_usd": 1e-06,
+    "parent_count": 1,
+    "restart_checkpoints_passed": [
+      610,
+      611,
+      613,
+      614,
+      630,
+      631,
+      632
+    ],
+    "signed_qty_invariant_checked_every_bar": true,
+    "manual_injection_used": false
+  },
+  "targeted_tests_passed": {
+    "paper_coordinator_real_lifecycle": 2,
+    "paper_portfolio_coordinator": 4,
+    "paper_coordinator_repairs": 3,
+    "paper_fx_causality": 7,
+    "paper_account_3c2_3c2a_final_subset": 48
+  },
+  "not_done": [
+    "full 3C.2B synthetic demo/chronological ledger/evidence pack",
+    "full coordinator/StrategyC event-loop parity beyond exact synthetic scenario",
+    "full required 3C.2B test matrix/report evidence",
+    "independent account verifier / historical replay / corruption suite / backup-restore",
+    "MT5/dashboard/launchers/prospective activation"
+  ]
+}

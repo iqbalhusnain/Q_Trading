@@ -81,6 +81,14 @@ class PortfolioCoordinator:
         ask = float(bar["ask"]) if bar.get("ask") is not None else float(bar["open"])
         out = {"symbol": sym, "bar": bar_n, "actions": []}
 
+        def _side_to_order(side_name: str) -> tuple[str, float]:
+            s = str(side_name).lower()
+            if s == "long":
+                return "buy", ask
+            if s == "short":
+                return "sell", bid
+            raise ValueError(f"invalid side: {side_name}")
+
         # Scheduled exit takes precedence over flip on same bar (canonical behavior)
         if st.state in ("REVERSAL", "MOMENTUM", "PENDING_FLIP") and st.scheduled_exit_bar == bar_n:
             side = "sell" if st.position_side == "long" else "buy"
@@ -90,50 +98,48 @@ class PortfolioCoordinator:
                 local_order_id=f"P{parent}-X", reason="scheduled_exit", bar=bar_n, execution_ts_utc=ts,
                 bid=bid, ask=ask, price=px, is_exit=True, local_parent_id=parent))
             # clear flip pending actions for this parent on exit bar
-            st.pending_actions = [a for a in st.pending_actions if not (a.get("parent_id") == parent and a.get("action") in ("flip_close","flip_open","flip"))]
+            st.pending_actions = [a for a in st.pending_actions if not (int(a.get("parent_id", -1)) == int(parent) and a.get("action") in ("flip_close","flip_open","flip"))]
             out["actions"].append("exit")
             # allow fresh same-open entry after scheduled exit (canonical entry_after_exit)
             acts = [a for a in st.pending_actions if a.get("action") == "entry_after_exit" and int(a.get("due_bar", -1)) == bar_n]
             for act in acts:
-                side_name = "long" if int(act.get("side", 0)) == 1 else "short"
-                side = "buy" if side_name == "long" else "sell"
-                px = ask if side == "buy" else bid
-                parent = act.get("parent_id")
-                self.pending.append(PendingAction(symbol=sym, action="entry", side=side, parent_id=parent,
-                    local_order_id=f"P{parent}-E", reason=act.get("reason","fresh_signal_after_scheduled_exit"), bar=bar_n, execution_ts_utc=ts,
-                    bid=bid, ask=ask, price=px, is_entry=True, local_parent_id=parent))
+                side, px = _side_to_order(act.get("side"))
+                parent2 = act.get("parent_id")
+                self.pending.append(PendingAction(symbol=sym, action="entry", side=side, parent_id=parent2,
+                    local_order_id=f"P{parent2}-E", reason=act.get("reason","fresh_signal_after_scheduled_exit"), bar=bar_n, execution_ts_utc=ts,
+                    bid=bid, ask=ask, price=px, is_entry=True, local_parent_id=parent2))
                 out["actions"].append("entry")
             if acts:
                 st.pending_actions = [a for a in st.pending_actions if not (a.get("action") == "entry_after_exit" and int(a.get("due_bar", -1)) == bar_n)]
             return out
 
-        # Flip close+open on flip_execution_bar
-        if st.state == "PENDING_FLIP" and st.flip_execution_bar == bar_n:
-            parent = st.current_parent_id
-            # close reversal
-            side_close = "sell" if st.position_side == "long" else "buy"
-            px_close = bid if side_close == "sell" else ask
-            self.pending.append(PendingAction(symbol=sym, action="flip_close", side=side_close, parent_id=parent,
-                local_order_id=f"P{parent}-FC", reason="flip_close", bar=bar_n, execution_ts_utc=ts,
-                bid=bid, ask=ask, price=px_close, is_flip_close=True, local_parent_id=parent))
-            # open momentum in opposite direction
-            mom_side = "short" if st.position_side == "long" else "long"
-            side_open = "buy" if mom_side == "long" else "sell"
-            px_open = ask if side_open == "buy" else bid
-            self.pending.append(PendingAction(symbol=sym, action="flip_open", side=side_open, parent_id=parent,
-                local_order_id=f"P{parent}-MO", reason="flip_momentum_open", bar=bar_n, execution_ts_utc=ts,
-                bid=bid, ask=ask, price=px_open, is_flip_open=True, local_parent_id=parent))
-            st.pending_actions = [a for a in st.pending_actions if not (a.get("parent_id") == parent and a.get("action") in ("flip_close","flip_open","flip"))]
-            out["actions"].append("flip")
-            return out
+        # Flip close+open (canonical: PENDING_FLIP + pending action flip due this bar)
+        if st.state == "PENDING_FLIP":
+            acts = [a for a in st.pending_actions if a.get("action") == "flip" and int(a.get("due_bar", -1)) == bar_n]
+            if acts:
+                act = acts[0]
+                parent = act.get("parent_id", st.current_parent_id)
+                # close reversal
+                side_close = "sell" if st.position_side == "long" else "buy"
+                px_close = bid if side_close == "sell" else ask
+                self.pending.append(PendingAction(symbol=sym, action="flip_close", side=side_close, parent_id=parent,
+                    local_order_id=f"P{parent}-FC", reason="flip_close", bar=bar_n, execution_ts_utc=ts,
+                    bid=bid, ask=ask, price=px_close, is_flip_close=True, local_parent_id=parent))
+                # open momentum in opposite direction (canonical action may carry side)
+                mom_side = act.get("side") or ("short" if st.position_side == "long" else "long")
+                side_open, px_open = _side_to_order(mom_side)
+                self.pending.append(PendingAction(symbol=sym, action="flip_open", side=side_open, parent_id=parent,
+                    local_order_id=f"P{parent}-MO", reason="flip_momentum_open", bar=bar_n, execution_ts_utc=ts,
+                    bid=bid, ask=ask, price=px_open, is_flip_open=True, local_parent_id=parent))
+                st.pending_actions = [a for a in st.pending_actions if not (int(a.get("parent_id", -1)) == int(parent) and a.get("action") in ("flip_close","flip_open","flip"))]
+                out["actions"].append("flip")
+                return out
 
-        # Fresh entry actions
-        if st.state == "FLAT":
+        # Fresh entry actions (canonical: PENDING_ENTRY)
+        if st.state in ("FLAT", "PENDING_ENTRY"):
             acts = [a for a in st.pending_actions if a.get("action") in ("entry","entry_after_exit") and int(a.get("due_bar", -1)) == bar_n]
             for act in acts:
-                side_name = "long" if int(act.get("side", 0)) == 1 else "short"
-                side = "buy" if side_name == "long" else "sell"
-                px = ask if side == "buy" else bid
+                side, px = _side_to_order(act.get("side"))
                 parent = act.get("parent_id")
                 local = f"P{parent}-E"
                 self.pending.append(PendingAction(symbol=sym, action="entry", side=side, parent_id=parent,
@@ -171,8 +177,17 @@ class PortfolioCoordinator:
         opens = [a for a in actions if a.is_entry or a.is_flip_open]
 
         # phase 1: exits/closes
+        failed_flip_close: set[tuple[str, int | None]] = set()
         for a in exits:
-            results.append(self._execute_action(a, ts_utc=ts_utc, fx_quotes=fx_quotes, market_marks=market_marks, fx_sources=fx_sources, equity_snapshot=None))
+            res = self._execute_action(a, ts_utc=ts_utc, fx_quotes=fx_quotes, market_marks=market_marks, fx_sources=fx_sources, equity_snapshot=None)
+            results.append(res)
+            if a.is_flip_close and res.get("status") != "ok":
+                failed_flip_close.add((a.symbol, a.parent_id))
+                # revert strategy state to pre-flip-close canonical position if we marked pending flip
+                inst = self.instruments.get(a.symbol)
+                if inst is not None and inst.st.state == "PENDING_FLIP":
+                    # cannot safely guess side; leave as-is but block momentum open
+                    pass
 
         # refresh marks after exits for equity snapshot
         equity_snapshot = self._equity_snapshot(ts_utc=ts_utc, market_marks=market_marks, fx_quotes=fx_quotes)
@@ -182,13 +197,17 @@ class PortfolioCoordinator:
         # momentum opens first (they are flips), then entries
         opens_sorted = sorted(opens, key=lambda a: (0 if a.is_flip_open else 1, a.symbol, a.local_order_id))
         for a in opens_sorted:
+            if a.is_flip_open and (a.symbol, a.parent_id) in failed_flip_close:
+                results.append({"status": "rejected", "reason": "flip_close_failed", "symbol": a.symbol, "action": a.action, "parent_id": a.parent_id})
+                self._record_incident(a, "flip_close_failed", expected="confirmed_flip_close", received="failed_flip_close")
+                continue
             if a.is_entry:
                 # fresh entry allocation
                 target_usd = equity_snapshot / 28.0
                 # apply gross cap incrementally
                 if target_usd > remaining_gross_capacity:
                     target_usd = max(0.0, remaining_gross_capacity)
-                if target_usd <= 0:
+                if target_usd <= 1e-9:
                     results.append({"status": "rejected", "reason": "gross_exposure_cap", "symbol": a.symbol, "action": a.action})
                     self._record_incident(a, "gross_exposure_cap", expected={"target_usd": equity_snapshot/28.0}, received={"remaining_gross_capacity": remaining_gross_capacity})
                     continue
@@ -200,12 +219,12 @@ class PortfolioCoordinator:
                 # original allocated is 1/28 of equity at original entry time; store on sleeve
                 orig = sleeve.initial_allocated_usd if sleeve else (equity_snapshot / 28.0)
                 sleeve_usd = orig + realized
-                if sleeve_usd <= 0:
+                if sleeve_usd <= 1e-9:
                     results.append({"status": "rejected", "reason": "nonpositive_sleeve", "symbol": a.symbol, "action": a.action})
                     continue
                 if sleeve_usd > remaining_gross_capacity:
                     sleeve_usd = max(0.0, remaining_gross_capacity)
-                if sleeve_usd <= 0:
+                if sleeve_usd <= 1e-9:
                     results.append({"status": "rejected", "reason": "gross_exposure_cap", "symbol": a.symbol, "action": a.action})
                     continue
                 a._target_usd = sleeve_usd  # type: ignore[attr-defined]
@@ -287,7 +306,7 @@ class PortfolioCoordinator:
             # canonical: entry scheduled by on_bar_close/on_session_open; scheduled_exit_bar already set
             st.state = "REVERSAL"
             st.position_side = "long" if a.side == "buy" else "short"
-            st.position_qty = float(qty)
+            st.position_qty = float(qty) if a.side == "buy" else -float(qty)
             st.current_parent_id = a.parent_id
             st.entry_bar = a.bar
             st.entry_timestamp = a.execution_ts_utc
@@ -329,7 +348,7 @@ class PortfolioCoordinator:
         elif a.is_flip_open:
             st.state = "MOMENTUM"
             st.position_side = "long" if a.side == "buy" else "short"
-            st.position_qty = float(qty)
+            st.position_qty = float(qty) if a.side == "buy" else -float(qty)
             st.entry_bar = a.bar
             st.entry_timestamp = a.execution_ts_utc
             st.actual_entry_price = float(price)

@@ -132,5 +132,15 @@ Baseline: 6878f30a2a1e71f916fa431528581f28b2f3171d (3C.2 partial).
 - Targeted paper regression: 69 passed, 2 warnings.
 - Not completed: full StrategyC event-loop integration, `scripts/demo_paper_portfolio.py`, full chronological reconciliation/demo evidence, full 3C.2B required test matrix/report evidence, full repo rerun.
 
+### 3C.2B.2 repair (partial, this session)
+- Fixed `PortfolioCoordinator` canonical lifecycle consumption for the exact required synthetic EURUSD reproduction (633 bars): standalone `StrategyCInstrument` 4 fills vs coordinator now 4 fills (was 0 / stuck PENDING_ENTRY).
+- `on_open` consumes canonical `PENDING_ENTRY`/pending_actions (string side, due_bar, order IDs) and canonical flip pending action; `process_pending` blocks momentum open when flip close fails.
+- Signed qty invariant enforced (`strategy_state.position_qty == portfolio_account.positions[symbol].quantity`) and checked every bar in the lifecycle test.
+- Independent financial reconciliation (exact scenario): 4 fills, 1 parent, final equity `100003.3610237302` (max discrepancy `1e-6`).
+- Restart recovery: 7 checkpoints (610,611,613,614,630,631,632) with fresh objects/restore == uninterrupted.
+- Replaced weak exposure-cap test with binding deterministic cases.
+- Tests: `tests/test_paper_coordinator_real_lifecycle.py` 2 passed; coordinator repairs/portfolio/lifecycle set 9 passed; targeted paper subset 48 passed, 2 warnings. Full repo suite: **301 passed, 2 warnings** (`python -m pytest -q`).
+- Evidence: `PAPER_COORDINATOR_REPAIR_REPORT.md`, `results/paper_trading_3c2b/repair_evidence.json`.
+
 ### Next step
-- Complete 3C.2B remaining integration/demo/tests/evidence, then 3C.3. No MT5/dashboard/backup/prospective activation.
+- Complete remaining 3C.2B evidence/demo (chronological ledger + full synthetic scenario evidence pack), full coordinator/StrategyC parity proof beyond this exact case, then 3C.3. No MT5/dashboard/backup/prospective activation.
