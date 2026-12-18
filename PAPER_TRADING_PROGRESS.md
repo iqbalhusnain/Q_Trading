@@ -112,5 +112,11 @@ Baseline: 6878f30a2a1e71f916fa431528581f28b2f3171d (3C.2 partial).
 - 3C.2 still incomplete overall (no StrategyC->portfolio coordinator, no 34-case matrix, no full synthetic demo table, no historical replay/verifier/backup automation).
 - No MT5/dashboard/launchers/prospective activation.
 
+### Final repairs (baseline fd1a362 -> this commit)
+- Fixed reviewer-reproduced defects: (1) missing bid/ask no longer fallback to execution price (risk-increasing rejected as incomplete); (2) missing non-USD FX no longer defaults to 1.0 (USD identity only for USD-quoted symbols); (3) future intraday FX timestamps rejected (precise source_ts preferred, no intraday precision discarded) with durable incident; (4) rejection incidents persisted durably after financial rollback (deduped).
+- Added `tests/test_paper_account_3c2a_final.py` (14 passed): 4 defect regressions + 8 rollback fault-injection points (all passed; object/DB consistent, reopen identical, retry once).
+- Evidence: `results/paper_trading_3c2a/final_evidence.json`.
+- Full repo suite: **285 passed, 2 warnings** (`python -m pytest -q`, 2026-04-08).
+
 ### Next step
-- Complete remaining 3C.2A fault-injection matrix if required, then proceed to 3C.2 coordinator/integration (not started).
+- Proceed to 3C.2 coordinator/integration only after explicit instruction (not started). No MT5/dashboard/backup/prospective activation.

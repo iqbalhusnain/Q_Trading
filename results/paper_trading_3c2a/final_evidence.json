@@ -1,0 +1,26 @@
+{
+  "defect1_missing_quotes": {
+    "status": "rejected",
+    "reason": "incomplete_valuation",
+    "equity_status": "incomplete_missing_current_bid_ask",
+    "cash_unchanged": 100000.0,
+    "fills": 0
+  },
+  "defect2_missing_fx": {
+    "missing_fx_status": "rejected",
+    "missing_fx_reason": "incomplete_missing_fx_rate",
+    "valid_fx_equity": 99898.0,
+    "valid_fx_unrealized": -101.99999999999977
+  },
+  "defect3_future_intraday_fx": {
+    "status": "rejected",
+    "reason": "invalid_or_future_fx_timestamp",
+    "fills": 0,
+    "incidents": 1
+  },
+  "defect4_incident_persisted_after_rollback": {
+    "conflict_status": "rejected",
+    "reason": "conflicting_fill_identity",
+    "incident_count_after_reopen": 1
+  }
+}

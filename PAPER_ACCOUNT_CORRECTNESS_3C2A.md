@@ -42,10 +42,32 @@ Evidence: `results/paper_trading_3c2a/evidence_summary.json`.
 ## Schema
 - Schema v2 preserved/migratable; v3 adds 3C.2A columns (`position_marks` bid/ask/mark/qty/avg/multiplier/quote/fx/valuation fields; `parent_trades` original/lifecycle fields; `fills` fx source fields).
 
+## Final repairs (baseline fd1a362)
+
+Independent reviewer reproduced 4 defects; all fixed and regression-tested.
+
+1. **Missing liquidation quotes incorrectly accepted** (`account.py` `_compute_equity_after`): removed execution-price fallback for missing bid/ask. Missing required quotes now return `incomplete_missing_current_bid_ask`; risk-increasing fills rejected with no financial mutation. Evidence: `results/paper_trading_3c2a/final_evidence.json` (`defect1_missing_quotes`), `tests/test_paper_account_3c2a_final.py::test_defect1_missing_bid_ask_rejected_for_risk_increasing`.
+2. **Missing non-USD FX defaulted to 1.0**: non-USD positions now require valid positive quote_to_usd_rate (USD identity only for USD-quoted symbols). Missing FX returns `incomplete_missing_fx_rate` and rejects risk-increasing fills. Exact repro: valid USDJPY+EURUSD with valid FX => equity $99,898.00 / unrealized -$102.00; missing USDJPY FX rejected (no mutation). Evidence: `defect2_missing_fx`, `test_defect2_missing_non_usd_fx_rejected`.
+3. **Future intraday FX timestamp accepted**: `record_fill()` now prefers precise `source_ts` (never discards intraday precision), validates against execution timestamp, rejects future/malformed/contradictory timestamps, and records durable `invalid_or_future_fx_timestamp` incident. Repro (execution 2020-01-01T00:00:00Z, source_ts 2020-01-01T19:00:00Z) rejected; no fill inserted; incident persisted. Evidence: `defect3_future_intraday_fx`, `test_defect3_future_intraday_fx_timestamp_rejected`.
+4. **Accounting incidents lost during rollback**: `apply_fill()` rolls back financial tx then persists rejection incident durably (deduped) outside rolled-back tx. Conflicting-price repro now leaves incident count=1 after reopen. Also covered conflicting FX rate/source timestamp, unknown order, wrong symbol/parent, completed-order new fill; repeated identical delivery deduped. Evidence: `defect4_incident_persisted_after_rollback`, `test_defect4_incident_persists_after_rollback_conflicting_price`, `test_defect4_incident_persists_unknown_order_wrong_symbol_parent_completed_new_fill`, `test_defect4_conflicting_fx_rate_and_source_timestamp_persist`.
+
+## 8 rollback fault-injection results
+
+| # | Injection point | Failure triggered | Object consistent (no manual reload) | DB consistent / no partial financial records | Reopen identical | Retry applied once |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | after confirmed-fill insertion | yes | yes | yes (fills/ledger/processed/orders unchanged) | yes | yes |
+| 2 | after in-memory position mutation | yes | yes | yes | yes | yes |
+| 3 | after in-memory cash mutation | yes | yes | yes | yes | yes |
+| 4 | after parent update | yes | yes | yes | yes | yes |
+| 5 | after position persistence | yes | yes | yes | yes | yes |
+| 6 | after cash-ledger insertion | yes | yes | yes | yes | yes |
+| 7 | before final account-state persistence | yes | yes | yes | yes | yes |
+| 8 | during daily valuation persistence | yes | yes | yes (state/cash unchanged) | yes | yes (valuation retry) |
+
+Evidence: `tests/test_paper_account_3c2a_final.py` (14 passed).
+
 ## Limitations / not done
-- Only 1 deterministic fault-injection point exercised (cash-ledger trigger) plus rollback-path consistency checks; assignment requested 8 specific injection points — **not fully completed**.
-- No "failed-before" captured artifact from pre-fix run (fixes implemented in-session); tests above are passing-after evidence.
-- No portfolio coordinator / StrategyC->account integration for 28-instrument shared-timestamp processing.
-- No historical replay into SQLite, no independent account verifier, no 34-case full matrix, no full end-to-end synthetic demo table required by full 3C.2.
+- No "failed-before" pre-fix artifact captured (fixes implemented in-session); reviewer repros + regression tests are passing-after evidence.
+- 3C.2 still incomplete overall (no StrategyC->portfolio coordinator, no 34-case matrix, no full synthetic demo table, no historical replay/verifier/backup automation).
 - No MT5, dashboard, backup automation, prospective activation.
-- Legacy callers that omit bid/ask still receive equity computed using execution price fallback for the filled symbol (backward-compatible); 3C.2A callers should pass bid/ask.
+- Legacy test fixtures were updated to provide explicit valid bid/ask (production safeguards not weakened).

@@ -319,33 +319,67 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
     if fx_source_json:
         fx_source_symbol = fx_source_json.get('source_symbol') or fx_source_json.get('fx_source_symbol')
         fx_source_price = fx_source_json.get('source_price') or fx_source_json.get('fx_source_price')
-        fx_source_ts = fx_source_json.get('source_date') or fx_source_json.get('source_ts') or fx_source_json.get('fx_source_ts')
+        # Prefer precise observation timestamp; never discard intraday precision.
+        fx_source_ts = fx_source_json.get('source_ts') or fx_source_json.get('fx_source_ts') or fx_source_json.get('observation_ts') or fx_source_json.get('source_date')
         fx_direction = fx_source_json.get('direction') or fx_source_json.get('fx_direction')
     if quote_to_usd_rate is not None:
         quote_to_usd_rate = _validate_financial(quote_to_usd_rate, positive=True)
     if fx_source_price is not None:
         fx_source_price = _validate_financial(fx_source_price, positive=True)
-    # reject future FX observation
+    # reject future FX observation (prefer precise timestamp; never discard intraday precision)
     if fx_source_ts is not None and execution_ts_utc is not None:
+        from datetime import datetime, timezone
+        def _parse_ts(v: str):
+            vv = str(v).strip()
+            if vv.endswith('Z'):
+                vv = vv[:-1] + '+00:00'
+            dt = datetime.fromisoformat(vv)
+            if dt.tzinfo is None:
+                # ambiguous in prospective mode; treat as UTC but require explicit format in validation
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
         try:
-            fx_s = str(fx_source_ts)
-            ex_s = str(execution_ts_utc)
-            if 'T' in fx_s and 'T' in ex_s:
-                from datetime import datetime
-                fxt = datetime.fromisoformat(fx_s.replace('Z','+00:00'))
-                ext = datetime.fromisoformat(ex_s.replace('Z','+00:00'))
-                if fxt > ext:
-                    raise ValueError('future FX observation')
+            fx_s = str(fx_source_ts).strip()
+            ex_s = str(execution_ts_utc).strip()
+            # reject malformed/ambiguous basic format by requiring ISO-ish
+            if len(fx_s) < 10:
+                raise ValueError('malformed fx timestamp')
+            if 'T' in fx_s:
+                fxt = _parse_ts(fx_s)
+                if 'T' not in ex_s:
+                    # execution date-only; compare by date
+                    if fxt.date().isoformat() > ex_s[:10]:
+                        raise ValueError('future FX observation')
+                else:
+                    ext = _parse_ts(ex_s)
+                    if fxt > ext:
+                        raise ValueError('future FX observation')
+                # consistency: if source_date also supplied, it must match timestamp date
+                if fx_source_json and fx_source_json.get('source_date') is not None:
+                    sd = str(fx_source_json.get('source_date'))[:10]
+                    if sd != fxt.date().isoformat():
+                        raise ValueError('contradictory fx source_date/source_ts')
             else:
-                # date-only compare (conservative): source date must not be after execution date
-                fx_d = fx_s[:10]
-                ex_d = ex_s[:10]
-                if fx_d > ex_d:
-                    raise ValueError('future FX observation')
+                # date-only source timestamp
+                if 'T' in ex_s:
+                    ext = _parse_ts(ex_s)
+                    if fx_s[:10] > ext.date().isoformat():
+                        raise ValueError('future FX observation')
+                else:
+                    if fx_s[:10] > ex_s[:10]:
+                        raise ValueError('future FX observation')
         except ValueError:
-            raise
-        except Exception:
-            pass
+            # convert to durable rejection via incident
+            with transaction(conn):
+                _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
+                                 order_id=order_id, fill_id=fill_id, category='invalid_or_future_fx_timestamp',
+                                 expected={'execution_ts_utc': str(execution_ts_utc)}, received={'fx_source_ts': str(fx_source_ts), 'fx_source': fx_source_json},
+                                 resolution_status='rejected', dedupe=True)
+            return {'status': 'rejected', 'reason': 'invalid_or_future_fx_timestamp',
+                    'incident': {'account_run_id': account_run_id, 'event_identity': event_identity or identity, 'symbol': symbol,
+                                 'order_id': order_id, 'fill_id': fill_id, 'category': 'invalid_or_future_fx_timestamp',
+                                 'expected': {'execution_ts_utc': str(execution_ts_utc)}, 'received': {'fx_source_ts': str(fx_source_ts), 'fx_source': fx_source_json},
+                                 'resolution_status': 'rejected'}}
     auth = _canonical_fill_payload(account_run_id=account_run_id, symbol=symbol, parent_id=parent_id, order_id=order_id,
                                    fill_id=fill_id, bar=bar, execution_ts_utc=execution_ts_utc, side=side, qty=qty_v,
                                    price=price_v, fees_usd=fees_v, multiplier=mult_v,
@@ -354,26 +388,31 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
     stored_payload = {"authoritative": auth, "meta": payload or {}}
     payload_json = json.dumps(stored_payload, sort_keys=True)
     with transaction(conn):
+        def _reject(category: str, *, expected: Any = None, received: Any = None, reason: str | None = None):
+            evt = event_identity or identity
+            _insert_incident(conn, account_run_id=account_run_id, event_identity=evt, symbol=symbol,
+                             order_id=order_id, fill_id=fill_id, category=category,
+                             expected=expected, received=received, resolution_status="rejected")
+            return {
+                "status": "rejected",
+                "reason": reason or category,
+                "incident": {
+                    "account_run_id": account_run_id, "event_identity": evt, "symbol": symbol,
+                    "order_id": order_id, "fill_id": fill_id, "category": category,
+                    "expected": expected, "received": received, "resolution_status": "rejected",
+                },
+            }
+
         ar = conn.execute("SELECT account_run_id FROM account_runs WHERE account_run_id=?", (account_run_id,)).fetchone()
         if ar is None:
             raise ValueError("unknown account_run_id")
         order = conn.execute("SELECT * FROM orders WHERE account_run_id=? AND order_id=?", (account_run_id, order_id)).fetchone()
         if order is None:
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="unknown_order_id",
-                             expected=None, received=stored_payload, resolution_status="rejected")
-            return {"status": "rejected", "reason": "unknown_order_id"}
+            return _reject("unknown_order_id", expected=None, received=stored_payload)
         if order["status"] == "REJECTED":
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="rejected_order_cannot_accept_fill",
-                             expected={"status": "PENDING"}, received={"status": order["status"], "authoritative": auth},
-                             resolution_status="rejected")
-            return {"status": "rejected", "reason": "rejected_order_cannot_accept_fill"}
+            return _reject("rejected_order_cannot_accept_fill", expected={"status": "PENDING"}, received={"status": order["status"], "authoritative": auth})
         if order["parent_id"] is not None and parent_id is None:
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="missing_parent_id",
-                             expected={"parent_id": order["parent_id"]}, received={"parent_id": parent_id}, resolution_status="rejected")
-            return {"status": "rejected", "reason": "missing_parent_id"}
+            return _reject("missing_parent_id", expected={"parent_id": order["parent_id"]}, received={"parent_id": parent_id})
 
         existing_for_order = conn.execute("SELECT * FROM fills WHERE account_run_id=? AND order_id=?", (account_run_id, order_id)).fetchone()
         if order["status"] == "CONFIRMED" or existing_for_order is not None:
@@ -396,37 +435,18 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
                 existing_cmp = {k: existing_auth.get(k) for k in _cmp_keys}
                 auth_cmp = {k: auth.get(k) for k in _cmp_keys}
                 if existing_cmp != auth_cmp:
-                    _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                                     order_id=order_id, fill_id=fill_id, category="conflicting_fill_identity",
-                                     expected=existing_auth, received=auth, resolution_status="rejected")
-                    return {"status": "rejected", "reason": "conflicting_fill_identity"}
+                    return _reject("conflicting_fill_identity", expected=existing_auth, received=auth)
                 return {"status": "duplicate"}
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="completed_order_new_fill",
-                             expected={"order_id": order_id, "existing_fill_id": existing_for_order["fill_id"] if existing_for_order else None},
-                             received=auth, resolution_status="rejected")
-            return {"status": "rejected", "reason": "completed_order_new_fill"}
+            return _reject("completed_order_new_fill", expected={"order_id": order_id, "existing_fill_id": existing_for_order["fill_id"] if existing_for_order else None}, received=auth)
 
         if str(order["symbol"]) != str(symbol):
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="symbol_mismatch",
-                             expected={"symbol": order["symbol"]}, received={"symbol": symbol}, resolution_status="rejected")
-            return {"status": "rejected", "reason": "symbol_mismatch"}
+            return _reject("symbol_mismatch", expected={"symbol": order["symbol"]}, received={"symbol": symbol})
         if str(order["side"]) != str(side):
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="direction_mismatch",
-                             expected={"side": order["side"]}, received={"side": side}, resolution_status="rejected")
-            return {"status": "rejected", "reason": "direction_mismatch"}
+            return _reject("direction_mismatch", expected={"side": order["side"]}, received={"side": side})
         if abs(abs(qty_v) - abs(float(order["qty"]))) > 1e-9:
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="quantity_mismatch",
-                             expected={"qty": float(order["qty"])}, received={"qty": qty_v}, resolution_status="rejected")
-            return {"status": "rejected", "reason": "quantity_mismatch"}
+            return _reject("quantity_mismatch", expected={"qty": float(order["qty"])}, received={"qty": qty_v})
         if order["parent_id"] is not None and parent_id is not None and int(order["parent_id"]) != int(parent_id):
-            _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
-                             order_id=order_id, fill_id=fill_id, category="parent_mismatch",
-                             expected={"parent_id": order["parent_id"]}, received={"parent_id": parent_id}, resolution_status="rejected")
-            return {"status": "rejected", "reason": "parent_mismatch"}
+            return _reject("parent_mismatch", expected={"parent_id": order["parent_id"]}, received={"parent_id": parent_id})
 
         existing = conn.execute(
             "SELECT * FROM fills WHERE account_run_id=? AND symbol=? AND parent_id IS ? AND order_id=? AND fill_id=?",
@@ -469,9 +489,32 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
         return {"status": "ok", "identity": identity, "authoritative": auth}
 
 
+def _incident_exists(conn: sqlite3.Connection, *, account_run_id: str, event_identity: str | None, symbol: str | None,
+                     order_id: str | None, fill_id: str | None, category: str, expected: Any, received: Any,
+                     resolution_status: str) -> bool:
+    row = conn.execute(
+        """SELECT 1 FROM accounting_incidents
+            WHERE account_run_id=? AND COALESCE(event_identity,'')=COALESCE(?, '')
+              AND COALESCE(symbol,'')=COALESCE(?, '') AND COALESCE(order_id,'')=COALESCE(?, '')
+              AND COALESCE(fill_id,'')=COALESCE(?, '') AND category=?
+              AND COALESCE(expected_json,'')=COALESCE(?, '') AND COALESCE(received_json,'')=COALESCE(?, '')
+              AND resolution_status=?
+            LIMIT 1""",
+        (account_run_id, event_identity, symbol, order_id, fill_id, category,
+         json.dumps(expected, sort_keys=True) if expected is not None else None,
+         json.dumps(received, sort_keys=True) if received is not None else None,
+         resolution_status),
+    ).fetchone()
+    return row is not None
+
+
 def _insert_incident(conn: sqlite3.Connection, *, account_run_id: str, event_identity: str | None, symbol: str | None,
                      order_id: str | None, fill_id: str | None, category: str, expected: Any, received: Any,
-                     resolution_status: str) -> None:
+                     resolution_status: str, dedupe: bool = False) -> bool:
+    if dedupe and _incident_exists(conn, account_run_id=account_run_id, event_identity=event_identity, symbol=symbol,
+                                   order_id=order_id, fill_id=fill_id, category=category, expected=expected,
+                                   received=received, resolution_status=resolution_status):
+        return False
     conn.execute(
         """INSERT INTO accounting_incidents(account_run_id,event_identity,symbol,order_id,fill_id,category,
                expected_json,received_json,resolution_status,created_at_utc)
@@ -481,15 +524,16 @@ def _insert_incident(conn: sqlite3.Connection, *, account_run_id: str, event_ide
          json.dumps(received, sort_keys=True) if received is not None else None,
          resolution_status, utc_now()),
     )
+    return True
 
 
 def record_incident(conn: sqlite3.Connection, *, account_run_id: str, event_identity: str | None = None, symbol: str | None = None,
                     order_id: str | None = None, fill_id: str | None = None, category: str, expected: Any = None,
-                    received: Any = None, resolution_status: str = "recorded") -> None:
+                    received: Any = None, resolution_status: str = "recorded", dedupe: bool = False) -> bool:
     with transaction(conn):
-        _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity, symbol=symbol,
+        return _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity, symbol=symbol,
                          order_id=order_id, fill_id=fill_id, category=category, expected=expected, received=received,
-                         resolution_status=resolution_status)
+                         resolution_status=resolution_status, dedupe=dedupe)
 
 
 def ensure_instrument(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, currency: str | None = None,

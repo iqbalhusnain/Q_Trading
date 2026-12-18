@@ -76,6 +76,7 @@ class PortfolioAccount:
         self.positions: dict[str, Position] = {}
         self.sleeves: dict[tuple[str, int], Sleeve] = {}
         self.fx_carried: dict[tuple[str, str, str], FxObservation] = {}
+        self._fault_hook = None  # test-only: callable(point_name)
         self._loaded = False
 
     # ---------- persistence ----------
@@ -184,23 +185,39 @@ class PortfolioAccount:
             if abs(pos.quantity) == 0:
                 continue
             if sym == symbol:
-                # use execution-time bid/ask when provided; fallback to execution price for legacy callers
-                b = fallback_price if bid is None else bid
-                a = fallback_price if ask is None else ask
-                if b is None or a is None:
+                # Require valid liquidation-side quotes; never substitute execution price for missing bid/ask.
+                if bid is None or ask is None:
                     return None, "incomplete_missing_current_bid_ask", None
-                mark = liquidation_mark(signed_qty=pos.quantity, bid=_f(b, positive=True, name='bid'), ask=_f(a, positive=True, name='ask'))
-                rate = _f(quote_to_usd_rate, positive=True, name='quote_to_usd_rate')
+                mark = liquidation_mark(signed_qty=pos.quantity, bid=_f(bid, positive=True, name='bid'), ask=_f(ask, positive=True, name='ask'))
+                # USD identity only when explicitly USD-quoted; otherwise require valid conversion.
+                is_usd_quoted = sym.upper().endswith('USD')
+                if quote_to_usd_rate is None:
+                    if is_usd_quoted:
+                        rate = 1.0
+                    else:
+                        return None, "incomplete_missing_fx_rate", None
+                else:
+                    rate = _f(quote_to_usd_rate, positive=True, name='quote_to_usd_rate')
                 unreal_total += mark_position_usd(signed_qty=pos.quantity, avg_entry_price=pos.avg_entry_price, mark_price=mark,
                                                   multiplier=pos.multiplier, quote_to_usd_rate=rate)
             else:
                 if not valuation_marks or sym not in valuation_marks:
                     return None, "incomplete_missing_other_position_mark", None
                 m = valuation_marks[sym]
+                if m.get('bid') is None or m.get('ask') is None:
+                    return None, "incomplete_missing_other_bid_ask", None
                 mbid = _f(m.get('bid'), positive=True, name='bid')
                 mask = _f(m.get('ask'), positive=True, name='ask')
                 mark = liquidation_mark(signed_qty=pos.quantity, bid=mbid, ask=mask)
-                rate = _f(m.get('quote_to_usd_rate', 1.0), positive=True, name='quote_to_usd_rate')
+                is_usd_quoted = sym.upper().endswith('USD')
+                qrate = m.get('quote_to_usd_rate')
+                if qrate is None:
+                    if is_usd_quoted:
+                        rate = 1.0
+                    else:
+                        return None, "incomplete_missing_fx_rate", None
+                else:
+                    rate = _f(qrate, positive=True, name='quote_to_usd_rate')
                 unreal_total += mark_position_usd(signed_qty=pos.quantity, avg_entry_price=pos.avg_entry_price, mark_price=mark,
                                                   multiplier=pos.multiplier, quote_to_usd_rate=rate)
         return float(cash_after + unreal_total), "complete", float(unreal_total)
@@ -350,10 +367,21 @@ class PortfolioAccount:
                     self.reload()
                     return {"status": "duplicate", "fill": fill_res}
                 if fill_res.get("status") == "rejected":
+                    incident = fill_res.get("incident")
                     self.conn.execute("ROLLBACK")
+                    # persist incident durably outside rolled-back financial tx
+                    if incident:
+                        try:
+                            record_incident(self.conn, account_run_id=incident["account_run_id"], event_identity=incident.get("event_identity"),
+                                            symbol=incident.get("symbol"), order_id=incident.get("order_id"), fill_id=incident.get("fill_id"),
+                                            category=incident["category"], expected=incident.get("expected"), received=incident.get("received"),
+                                            resolution_status=incident.get("resolution_status", "rejected"), dedupe=True)
+                        except Exception:
+                            pass
                     self.reload()
                     return {"status": "rejected", "fill": fill_res}
 
+                if self._fault_hook: self._fault_hook('after_fill_insert')
                 # apply in-memory (rolled back via snapshot+reload on failure)
                 pos.quantity = new_qty
                 pos.avg_entry_price = new_avg
@@ -361,9 +389,11 @@ class PortfolioAccount:
                 pos.realized_pnl_usd += realized_usd
                 pos.fees_usd += fees_usd
                 self.positions[symbol] = pos
+                if self._fault_hook: self._fault_hook('after_position_mutation')
                 self.cash_usd = cash_after
                 self.realized_pnl_usd += realized_usd
                 self.fees_usd += fees_usd
+                if self._fault_hook: self._fault_hook('after_cash_mutation')
 
                 # sleeve/parent accounting
                 sleeve_key = (symbol, int(parent_id)) if parent_id is not None else None
@@ -448,6 +478,7 @@ class PortfolioAccount:
                          momentum_entry_bar, momentum_qty, realized_reversal, momentum_pnl, sleeve.fees_usd, final_exit_bar, final_exit_ts,
                          sleeve.status, total_return),
                     )
+                    if self._fault_hook: self._fault_hook('after_parent_update')
 
                 # positions row
                 self.conn.execute(
@@ -456,6 +487,7 @@ class PortfolioAccount:
                     (self.account_run_id, symbol, pos.quantity, pos.avg_entry_price, utc_now(), json.dumps({"last_quote_to_usd_rate": quote_to_usd_rate}, sort_keys=True),
                      pos.side, pos.realized_pnl_usd, pos.fees_usd, pos.multiplier),
                 )
+                if self._fault_hook: self._fault_hook('after_position_persist')
 
                 # cash ledger (append-only)
                 event_id = event_identity or f"{self.account_run_id}|{symbol}|{order_id}|{fill_id}"
@@ -467,6 +499,7 @@ class PortfolioAccount:
                                  "cash_before": cash_before, "cash_after": cash_after}, sort_keys=True),
                      event_id, float(realized_usd), float(fees_usd), float(cash_after)),
                 )
+                if self._fault_hook: self._fault_hook('after_cash_ledger_insert')
 
                 # processed event
                 self.conn.execute(
@@ -476,6 +509,7 @@ class PortfolioAccount:
                 )
 
                 # persist account state
+                if self._fault_hook: self._fault_hook('before_account_state_persist')
                 self._persist_state()
                 self.conn.execute("COMMIT")
             except Exception:
@@ -520,6 +554,7 @@ class PortfolioAccount:
                 )
                 self.peak_equity_usd = peak
                 self.max_drawdown_usd = max_dd
+                if self._fault_hook: self._fault_hook('during_daily_valuation_persist')
                 self._persist_state()
                 self.conn.execute(
                     """INSERT OR REPLACE INTO daily_equity(account_run_id,trading_date,cash_usd,equity_usd,realized_pnl_usd,unrealized_pnl_usd,payload_json,created_at_utc)

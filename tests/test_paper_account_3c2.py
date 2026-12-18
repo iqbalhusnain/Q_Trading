@@ -121,13 +121,13 @@ def test_portfolio_apply_fill_long_profit_and_restart(tmp_path):
     stage_order(acct.conn, account_run_id='run1', order_id='EURUSD|P1-E', symbol='EURUSD', side='buy', qty=10.0, bar=1, parent_id=1, action='entry')
     stage_order(acct.conn, account_run_id='run1', order_id='EURUSD|P1-X', symbol='EURUSD', side='sell', qty=10.0, bar=2, parent_id=1, action='exit')
     r1 = acct.apply_fill(symbol='EURUSD', parent_id=1, local_parent_id=1, order_id='EURUSD|P1-E', local_order_id='P1-E', fill_id='F1',
-                         bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=10.0, price=1.1000, multiplier=1.0,
+                         bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=10.0, price=1.1000, bid=1.1000, ask=1.1000, multiplier=1.0,
                          quote_to_usd_rate=1.0, fx_source={'mode':'decision'}, event_identity='evt1', is_entry=True, initial_allocated_usd=3571.4285714285716)
     assert r1['status'] == 'ok'
     assert acct.cash_usd == pytest.approx(100000.0)  # no notional deduction
     assert acct.positions['EURUSD'].quantity == pytest.approx(10.0)
     r2 = acct.apply_fill(symbol='EURUSD', parent_id=1, local_parent_id=1, order_id='EURUSD|P1-X', local_order_id='P1-X', fill_id='F2',
-                         bar=2, execution_ts_utc='2020-01-02T00:00:00Z', side='sell', qty=10.0, price=1.2000, multiplier=1.0,
+                         bar=2, execution_ts_utc='2020-01-02T00:00:00Z', side='sell', qty=10.0, price=1.2000, bid=1.2000, ask=1.2000, multiplier=1.0,
                          quote_to_usd_rate=1.0, fx_source={'mode':'decision'}, event_identity='evt2', is_exit=True)
     assert r2['status'] == 'ok'
     # realized = 10 * (1.2-1.1) * 1 * 1 = 1.0 USD
@@ -146,13 +146,13 @@ def test_duplicate_fill_after_reopen_no_double_apply(tmp_path):
     ensure_instrument(acct.conn, account_run_id='run1', symbol='EURUSD')
     stage_order(acct.conn, account_run_id='run1', order_id='EURUSD|P1-E', symbol='EURUSD', side='buy', qty=1.0, bar=1, parent_id=1, action='entry')
     r1 = acct.apply_fill(symbol='EURUSD', parent_id=1, local_parent_id=1, order_id='EURUSD|P1-E', local_order_id='P1-E', fill_id='F1',
-                         bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=1.0, price=1.1, multiplier=1.0,
+                         bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=1.0, price=1.1, bid=1.1, ask=1.1, multiplier=1.0,
                          quote_to_usd_rate=1.0, fx_source={}, event_identity='evt1', is_entry=True, initial_allocated_usd=1000.0)
     assert r1['status'] == 'ok'
     acct.close()
     acct2 = PortfolioAccount.open(p, account_run_id='run1')
     r2 = acct2.apply_fill(symbol='EURUSD', parent_id=1, local_parent_id=1, order_id='EURUSD|P1-E', local_order_id='P1-E', fill_id='F1',
-                          bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=1.0, price=1.1, multiplier=1.0,
+                          bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=1.0, price=1.1, bid=1.1, ask=1.1, multiplier=1.0,
                           quote_to_usd_rate=1.0, fx_source={}, event_identity='evt1', is_entry=True, initial_allocated_usd=1000.0)
     assert r2['status'] == 'duplicate'
     assert acct2.cash_usd == pytest.approx(100000.0)
