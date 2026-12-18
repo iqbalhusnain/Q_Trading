@@ -1,0 +1,9 @@
+{
+  "phase1_fx_causality": {
+    "case_a_space_separator_future_timestamp": "rejected (passed)",
+    "case_b_missing_non_usd_fx_timestamp": "rejected (passed)",
+    "case_c_same_day_historical_d1_decision_fx": "rejected; previous-day accepted (passed)",
+    "case_d_future_fx_on_existing_position_mark": "rejected, no mutation (passed)"
+  },
+  "notes": "Phase 2-7 not completed in this session."
+}

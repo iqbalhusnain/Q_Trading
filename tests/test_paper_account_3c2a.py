@@ -228,14 +228,14 @@ def test_defect2_marks_eurusd_short_usdjpy_short_xauusd_eurchf_multi_no_fill(tmp
                     fill_id='F3', bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=2.0,
                     price=1500.0, bid=1499.5, ask=1500.0, multiplier=100.0, quote_to_usd_rate=1.0,
                     fx_source={'source_symbol':'USD','source_date':'2020-01-01','source_price':1.0,'direction':'identity'}, event_identity='e3', is_entry=True, initial_allocated_usd=1000.0,
-                    valuation_marks={'EURUSD': {'bid':1.1000,'ask':1.1002,'quote_to_usd_rate':1.0}, 'USDJPY': {'bid':110.00,'ask':110.10,'quote_to_usd_rate':1/110.0}})
+                    valuation_marks={'EURUSD': {'bid':1.1000,'ask':1.1002,'quote_to_usd_rate':1.0}, 'USDJPY': {'bid':110.00,'ask':110.10,'quote_to_usd_rate':1/110.0,'source_ts':'2019-12-31T00:00:00Z','source_symbol':'USDJPY','source_price':110.0,'direction':'inverse'}})
     # EURCHF cross-currency long (quote CHF, needs USDCHF conversion)
     stage(acct, 'EURCHF|P1-E', 'EURCHF', 'buy', 1000.0, 1, 1, 'entry')
     acct.apply_fill(symbol='EURCHF', parent_id=1, local_parent_id=1, order_id='EURCHF|P1-E', local_order_id='P1-E',
                     fill_id='F4', bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=1000.0,
                     price=1.0800, bid=1.0798, ask=1.0800, multiplier=1.0, quote_to_usd_rate=1/0.9700,  # USDCHF=0.97
                     fx_source={'source_symbol':'USDCHF','source_date':'2019-12-31','source_price':0.9700,'direction':'inverse'}, event_identity='e4', is_entry=True, initial_allocated_usd=1000.0,
-                    valuation_marks={'EURUSD': {'bid':1.1000,'ask':1.1002,'quote_to_usd_rate':1.0}, 'USDJPY': {'bid':110.00,'ask':110.10,'quote_to_usd_rate':1/110.0}, 'XAUUSD': {'bid':1499.5,'ask':1500.0,'quote_to_usd_rate':1.0}})
+                    valuation_marks={'EURUSD': {'bid':1.1000,'ask':1.1002,'quote_to_usd_rate':1.0}, 'USDJPY': {'bid':110.00,'ask':110.10,'quote_to_usd_rate':1/110.0,'source_ts':'2019-12-31T00:00:00Z','source_symbol':'USDJPY','source_price':110.0,'direction':'inverse'}, 'XAUUSD': {'bid':1499.5,'ask':1500.0,'quote_to_usd_rate':1.0}})
 
     marks = {
         'EURUSD': {'bid':1.0900,'ask':1.0902},

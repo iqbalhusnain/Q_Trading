@@ -326,59 +326,36 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
         quote_to_usd_rate = _validate_financial(quote_to_usd_rate, positive=True)
     if fx_source_price is not None:
         fx_source_price = _validate_financial(fx_source_price, positive=True)
-    # reject future FX observation (prefer precise timestamp; never discard intraday precision)
-    if fx_source_ts is not None and execution_ts_utc is not None:
-        from datetime import datetime, timezone
-        def _parse_ts(v: str):
-            vv = str(v).strip()
-            if vv.endswith('Z'):
-                vv = vv[:-1] + '+00:00'
-            dt = datetime.fromisoformat(vv)
-            if dt.tzinfo is None:
-                # ambiguous in prospective mode; treat as UTC but require explicit format in validation
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.astimezone(timezone.utc)
+    # FX causality/timestamp validation (shared rules)
+    # Only validate when there is an FX source or a non-USD rate context.
+    is_usd = str(symbol).upper().endswith('USD')
+    needs_fx = (not is_usd) and (quote_to_usd_rate is not None or fx_source_json is not None)
+    if needs_fx:
         try:
-            fx_s = str(fx_source_ts).strip()
-            ex_s = str(execution_ts_utc).strip()
-            # reject malformed/ambiguous basic format by requiring ISO-ish
-            if len(fx_s) < 10:
-                raise ValueError('malformed fx timestamp')
-            if 'T' in fx_s:
-                fxt = _parse_ts(fx_s)
-                if 'T' not in ex_s:
-                    # execution date-only; compare by date
-                    if fxt.date().isoformat() > ex_s[:10]:
-                        raise ValueError('future FX observation')
-                else:
-                    ext = _parse_ts(ex_s)
-                    if fxt > ext:
-                        raise ValueError('future FX observation')
-                # consistency: if source_date also supplied, it must match timestamp date
-                if fx_source_json and fx_source_json.get('source_date') is not None:
-                    sd = str(fx_source_json.get('source_date'))[:10]
-                    if sd != fxt.date().isoformat():
-                        raise ValueError('contradictory fx source_date/source_ts')
-            else:
-                # date-only source timestamp
-                if 'T' in ex_s:
-                    ext = _parse_ts(ex_s)
-                    if fx_s[:10] > ext.date().isoformat():
-                        raise ValueError('future FX observation')
-                else:
-                    if fx_s[:10] > ex_s[:10]:
-                        raise ValueError('future FX observation')
-        except ValueError:
-            # convert to durable rejection via incident
+            from .valuation import validate_fx_observation
+            # determine mode from fx_source_json if present
+            mode = (fx_source_json or {}).get('mode', 'decision')
+            env_row = conn.execute("SELECT value FROM db_metadata WHERE key='environment'").fetchone()
+            env = env_row['value'] if env_row else 'SYNTHETIC_TEST'
+            if fx_source_json is None:
+                raise ValueError('missing fx_source')
+            # ensure timestamp present
+            if not (fx_source_json.get('source_ts') or fx_source_json.get('fx_source_ts') or fx_source_json.get('observation_ts') or fx_source_json.get('source_date')):
+                raise ValueError('missing fx observation timestamp')
+            if execution_ts_utc is None:
+                raise ValueError('missing execution timestamp')
+            validate_fx_observation(symbol=symbol, fx_source=fx_source_json, quote_to_usd_rate=quote_to_usd_rate,
+                                    execution_ts_utc=execution_ts_utc, environment=env, mode=mode, purpose='execution')
+        except Exception as e:
             with transaction(conn):
                 _insert_incident(conn, account_run_id=account_run_id, event_identity=event_identity or identity, symbol=symbol,
                                  order_id=order_id, fill_id=fill_id, category='invalid_or_future_fx_timestamp',
-                                 expected={'execution_ts_utc': str(execution_ts_utc)}, received={'fx_source_ts': str(fx_source_ts), 'fx_source': fx_source_json},
+                                 expected={'execution_ts_utc': str(execution_ts_utc)}, received={'fx_source_ts': str(fx_source_ts), 'fx_source': fx_source_json, 'error': str(e)},
                                  resolution_status='rejected', dedupe=True)
             return {'status': 'rejected', 'reason': 'invalid_or_future_fx_timestamp',
                     'incident': {'account_run_id': account_run_id, 'event_identity': event_identity or identity, 'symbol': symbol,
                                  'order_id': order_id, 'fill_id': fill_id, 'category': 'invalid_or_future_fx_timestamp',
-                                 'expected': {'execution_ts_utc': str(execution_ts_utc)}, 'received': {'fx_source_ts': str(fx_source_ts), 'fx_source': fx_source_json},
+                                 'expected': {'execution_ts_utc': str(execution_ts_utc)}, 'received': {'fx_source_ts': str(fx_source_ts), 'fx_source': fx_source_json, 'error': str(e)},
                                  'resolution_status': 'rejected'}}
     auth = _canonical_fill_payload(account_run_id=account_run_id, symbol=symbol, parent_id=parent_id, order_id=order_id,
                                    fill_id=fill_id, bar=bar, execution_ts_utc=execution_ts_utc, side=side, qty=qty_v,

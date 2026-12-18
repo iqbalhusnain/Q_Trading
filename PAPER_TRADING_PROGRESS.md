@@ -118,5 +118,11 @@ Baseline: 6878f30a2a1e71f916fa431528581f28b2f3171d (3C.2 partial).
 - Evidence: `results/paper_trading_3c2a/final_evidence.json`.
 - Full repo suite: **285 passed, 2 warnings** (`python -m pytest -q`, 2026-04-08).
 
+### Phase 1 FX causality correction (3C.2B, partial)
+- Added shared FX/timestamp validation (`parse_ts_utc`, `validate_fx_observation`) in `src/qtrading/paper/valuation.py`; wired into `database.record_fill()` and `PortfolioAccount._compute_equity_after()` (execution FX + existing-position mark FX).
+- Fixes reviewer cases: (A) space-separated future timestamp rejected; (B) missing non-USD FX timestamp/date rejected; (C) HISTORICAL_REPLAY same-day D1 decision FX rejected (strictly previous close required); (D) future FX on existing-position valuation mark rejected for risk-increasing entry.
+- Regression: `tests/test_paper_fx_causality.py` (4 passed). Targeted 3C.2A suites still passing after fixture timestamp updates.
+- Phase 2-7 (coordinator/synthetic portfolio/full 3C.2B demo/tests/report) NOT completed in this session.
+
 ### Next step
-- Proceed to 3C.2 coordinator/integration only after explicit instruction (not started). No MT5/dashboard/backup/prospective activation.
+- Complete 3C.2B Phase 2-7 (portfolio coordinator, synthetic demo, full tests/evidence) before 3C.3. No MT5/dashboard/backup/prospective activation.

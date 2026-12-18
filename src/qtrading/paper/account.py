@@ -13,7 +13,7 @@ from .database import (
     transaction, utc_now, initialize_database, open_database, close_database,
     register_account_run, ensure_instrument, record_fill, record_incident, record_processed_event,
 )
-from .valuation import FxObservation, resolve_fx, mark_position_usd, liquidation_mark
+from .valuation import FxObservation, resolve_fx, mark_position_usd, liquidation_mark, validate_fx_observation
 
 
 def _f(x: Any, *, positive: bool = False, allow_zero: bool = True, name: str = "value") -> float:
@@ -63,9 +63,10 @@ class Sleeve:
 
 
 class PortfolioAccount:
-    def __init__(self, conn, *, account_run_id: str, initial_equity_usd: float = 100000.0, n_instruments: int = 28):
+    def __init__(self, conn, *, account_run_id: str, initial_equity_usd: float = 100000.0, n_instruments: int = 28, environment: str = "SYNTHETIC_TEST"):
         self.conn = conn
         self.account_run_id = account_run_id
+        self.environment = environment
         self.initial_equity_usd = float(initial_equity_usd)
         self.n_instruments = int(n_instruments)
         self.cash_usd = float(initial_equity_usd)
@@ -96,7 +97,7 @@ class PortfolioAccount:
                     "n_instruments": int(n_instruments), "initial_equity_usd": float(initial_equity_usd),
                 }, sort_keys=True), utc_now()),
             )
-        acct = PortfolioAccount(conn, account_run_id=account_run_id, initial_equity_usd=initial_equity_usd, n_instruments=n_instruments)
+        acct = PortfolioAccount(conn, account_run_id=account_run_id, initial_equity_usd=initial_equity_usd, n_instruments=n_instruments, environment=environment)
         acct._loaded = True
         return acct
 
@@ -107,7 +108,9 @@ class PortfolioAccount:
         if row is None:
             close_database(conn)
             raise ValueError("unknown account_run_id")
-        acct = PortfolioAccount(conn, account_run_id=account_run_id, initial_equity_usd=float(row["initial_equity_usd"]))
+        env_row = conn.execute("SELECT value FROM db_metadata WHERE key='environment'").fetchone()
+        env = env_row["value"] if env_row else "SYNTHETIC_TEST"
+        acct = PortfolioAccount(conn, account_run_id=account_run_id, initial_equity_usd=float(row["initial_equity_usd"]), environment=env)
         acct.reload()
         return acct
 
@@ -178,7 +181,8 @@ class PortfolioAccount:
     def _compute_equity_after(self, *, cash_after: float, staged_positions: dict[str, Position], symbol: str,
                               bid: float | None, ask: float | None, quote_to_usd_rate: float,
                               valuation_marks: dict[str, dict[str, Any]] | None, valuation_date: str | None,
-                              execution_ts_utc: str | None, fallback_price: float | None = None) -> tuple[float | None, str, float | None]:
+                              execution_ts_utc: str | None, fallback_price: float | None = None,
+                              fx_source: dict[str, Any] | None = None) -> tuple[float | None, str, float | None]:
         # include unrealized for ALL open positions. Use execution-time bid/ask for current symbol.
         unreal_total = 0.0
         for sym, pos in staged_positions.items():
@@ -198,6 +202,14 @@ class PortfolioAccount:
                         return None, "incomplete_missing_fx_rate", None
                 else:
                     rate = _f(quote_to_usd_rate, positive=True, name='quote_to_usd_rate')
+                # Validate FX observation timestamp/causality for non-USD
+                if not is_usd_quoted:
+                    try:
+                        validate_fx_observation(symbol=sym, fx_source=fx_source, quote_to_usd_rate=rate,
+                                                execution_ts_utc=execution_ts_utc, environment=self.environment,
+                                                mode='decision', purpose='execution')
+                    except Exception:
+                        return None, "invalid_or_future_fx_observation", None
                 unreal_total += mark_position_usd(signed_qty=pos.quantity, avg_entry_price=pos.avg_entry_price, mark_price=mark,
                                                   multiplier=pos.multiplier, quote_to_usd_rate=rate)
             else:
@@ -218,6 +230,24 @@ class PortfolioAccount:
                         return None, "incomplete_missing_fx_rate", None
                 else:
                     rate = _f(qrate, positive=True, name='quote_to_usd_rate')
+                # Validate FX/mark timestamp for existing non-USD position used in valuation
+                if not is_usd_quoted:
+                    fx_src = m.get('fx_source') or {k: m.get(k) for k in ('source_symbol','source_ts','fx_source_ts','source_date','source_price','direction','observation_ts') if m.get(k) is not None}
+                    try:
+                        validate_fx_observation(symbol=sym, fx_source=fx_src, quote_to_usd_rate=rate,
+                                                execution_ts_utc=execution_ts_utc, environment=self.environment,
+                                                mode='decision', purpose='valuation')
+                    except Exception:
+                        return None, "invalid_or_future_fx_observation", None
+                # also reject future instrument mark timestamp if provided
+                mark_ts = m.get('mark_ts') or m.get('instrument_obs_ts') or m.get('observation_ts')
+                if mark_ts and execution_ts_utc:
+                    try:
+                        from .valuation import parse_ts_utc
+                        if parse_ts_utc(str(mark_ts), field='mark_ts') > parse_ts_utc(str(execution_ts_utc), field='execution_ts_utc'):
+                            return None, "invalid_or_future_mark_timestamp", None
+                    except Exception:
+                        return None, "invalid_or_future_mark_timestamp", None
                 unreal_total += mark_position_usd(signed_qty=pos.quantity, avg_entry_price=pos.avg_entry_price, mark_price=mark,
                                                   multiplier=pos.multiplier, quote_to_usd_rate=rate)
         return float(cash_after + unreal_total), "complete", float(unreal_total)
@@ -345,6 +375,7 @@ class PortfolioAccount:
                     cash_after=cash_after, staged_positions=staged_positions, symbol=symbol,
                     bid=bid, ask=ask, quote_to_usd_rate=quote_to_usd_rate, valuation_marks=valuation_marks,
                     valuation_date=valuation_date, execution_ts_utc=execution_ts_utc, fallback_price=price,
+                    fx_source=fx_source,
                 )
                 is_risk_increasing = is_entry or is_flip_open
                 if equity_status != "complete" and is_risk_increasing:
