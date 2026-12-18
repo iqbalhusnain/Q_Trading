@@ -63,58 +63,85 @@ class PortfolioCoordinator:
     def on_completed_bar(self, symbol: str, bar: dict[str, Any]) -> dict[str, Any]:
         inst = self._require(symbol)
         res = inst.on_bar_close(bar)
+        self.persist_strategy_states()
         return res
 
     def on_open(self, symbol: str, bar: dict[str, Any]) -> dict[str, Any]:
-        """Process session open: produce pending actions from strategy state.
+        """Process session open using canonical Strategy C state/pending_actions.
 
-        bar must include: bar(int), open,bid,ask,ts_utc and optional spread.
-        This coordinator executes actions against PortfolioAccount (not the instrument's internal engine).
+        bar must include: bar(int), bid, ask, ts_utc (or date). open is optional.
+        Produces pending execution actions; no internal engine execution.
         """
         inst = self._require(symbol)
-        sym = symbol
         st = inst.st
+        sym = symbol
         bar_n = int(bar["bar"])
         ts = str(bar.get("ts_utc") or bar.get("date") or "")
         bid = float(bar["bid"]) if bar.get("bid") is not None else float(bar["open"])
         ask = float(bar["ask"]) if bar.get("ask") is not None else float(bar["open"])
         out = {"symbol": sym, "bar": bar_n, "actions": []}
 
-        # scheduled exit
-        if st.pos == "FLAT" and st.pending_open_action and int(st.pending_open_action.get("execution_bar", -1)) == bar_n:
-            pa = st.pending_open_action
-            side = "buy" if pa["side"] == "long" else "sell"
-            px = ask if side == "buy" else bid
-            self.pending.append(PendingAction(symbol=sym, action="entry", side=side, parent_id=pa["parent_id"],
-                local_order_id=f"P{pa['parent_id']}-E", reason="scheduled_entry", bar=bar_n, execution_ts_utc=ts,
-                bid=bid, ask=ask, price=px, is_entry=True, local_parent_id=pa["parent_id"]))
-            out["actions"].append("entry")
-            # clear pending_open_action now; will be confirmed on fill
-            st.pending_open_action = None
-
-        if st.pos != "FLAT" and st.scheduled_exit_bar is not None and bar_n == int(st.scheduled_exit_bar) and not st.flip_active:
-            side = "sell" if st.pos == "LONG" else "buy"
+        # Scheduled exit takes precedence over flip on same bar (canonical behavior)
+        if st.state in ("REVERSAL", "MOMENTUM", "PENDING_FLIP") and st.scheduled_exit_bar == bar_n:
+            side = "sell" if st.position_side == "long" else "buy"
             px = bid if side == "sell" else ask
-            self.pending.append(PendingAction(symbol=sym, action="exit", side=side, parent_id=st.current_parent_id,
-                local_order_id=f"P{st.current_parent_id}-X", reason="scheduled_exit", bar=bar_n, execution_ts_utc=ts,
-                bid=bid, ask=ask, price=px, is_exit=True, local_parent_id=st.current_parent_id))
+            parent = st.current_parent_id
+            self.pending.append(PendingAction(symbol=sym, action="exit", side=side, parent_id=parent,
+                local_order_id=f"P{parent}-X", reason="scheduled_exit", bar=bar_n, execution_ts_utc=ts,
+                bid=bid, ask=ask, price=px, is_exit=True, local_parent_id=parent))
+            # clear flip pending actions for this parent on exit bar
+            st.pending_actions = [a for a in st.pending_actions if not (a.get("parent_id") == parent and a.get("action") in ("flip_close","flip_open","flip"))]
             out["actions"].append("exit")
+            # allow fresh same-open entry after scheduled exit (canonical entry_after_exit)
+            acts = [a for a in st.pending_actions if a.get("action") == "entry_after_exit" and int(a.get("due_bar", -1)) == bar_n]
+            for act in acts:
+                side_name = "long" if int(act.get("side", 0)) == 1 else "short"
+                side = "buy" if side_name == "long" else "sell"
+                px = ask if side == "buy" else bid
+                parent = act.get("parent_id")
+                self.pending.append(PendingAction(symbol=sym, action="entry", side=side, parent_id=parent,
+                    local_order_id=f"P{parent}-E", reason=act.get("reason","fresh_signal_after_scheduled_exit"), bar=bar_n, execution_ts_utc=ts,
+                    bid=bid, ask=ask, price=px, is_entry=True, local_parent_id=parent))
+                out["actions"].append("entry")
+            if acts:
+                st.pending_actions = [a for a in st.pending_actions if not (a.get("action") == "entry_after_exit" and int(a.get("due_bar", -1)) == bar_n)]
+            return out
 
-        # flip
-        if st.pos != "FLAT" and st.flip_active and st.flip_execution_bar == bar_n:
-            # close
-            side_close = "sell" if st.pos == "LONG" else "buy"
+        # Flip close+open on flip_execution_bar
+        if st.state == "PENDING_FLIP" and st.flip_execution_bar == bar_n:
+            parent = st.current_parent_id
+            # close reversal
+            side_close = "sell" if st.position_side == "long" else "buy"
             px_close = bid if side_close == "sell" else ask
-            self.pending.append(PendingAction(symbol=sym, action="flip_close", side=side_close, parent_id=st.current_parent_id,
-                local_order_id=f"P{st.current_parent_id}-FC", reason="flip_close", bar=bar_n, execution_ts_utc=ts,
-                bid=bid, ask=ask, price=px_close, is_flip_close=True, local_parent_id=st.current_parent_id))
-            # open momentum
-            side_open = "buy" if st.flip_direction == "long" else "sell"
+            self.pending.append(PendingAction(symbol=sym, action="flip_close", side=side_close, parent_id=parent,
+                local_order_id=f"P{parent}-FC", reason="flip_close", bar=bar_n, execution_ts_utc=ts,
+                bid=bid, ask=ask, price=px_close, is_flip_close=True, local_parent_id=parent))
+            # open momentum in opposite direction
+            mom_side = "short" if st.position_side == "long" else "long"
+            side_open = "buy" if mom_side == "long" else "sell"
             px_open = ask if side_open == "buy" else bid
-            self.pending.append(PendingAction(symbol=sym, action="flip_open", side=side_open, parent_id=st.current_parent_id,
-                local_order_id=f"P{st.current_parent_id}-MO", reason="flip_momentum_open", bar=bar_n, execution_ts_utc=ts,
-                bid=bid, ask=ask, price=px_open, is_flip_open=True, local_parent_id=st.current_parent_id))
+            self.pending.append(PendingAction(symbol=sym, action="flip_open", side=side_open, parent_id=parent,
+                local_order_id=f"P{parent}-MO", reason="flip_momentum_open", bar=bar_n, execution_ts_utc=ts,
+                bid=bid, ask=ask, price=px_open, is_flip_open=True, local_parent_id=parent))
+            st.pending_actions = [a for a in st.pending_actions if not (a.get("parent_id") == parent and a.get("action") in ("flip_close","flip_open","flip"))]
             out["actions"].append("flip")
+            return out
+
+        # Fresh entry actions
+        if st.state == "FLAT":
+            acts = [a for a in st.pending_actions if a.get("action") in ("entry","entry_after_exit") and int(a.get("due_bar", -1)) == bar_n]
+            for act in acts:
+                side_name = "long" if int(act.get("side", 0)) == 1 else "short"
+                side = "buy" if side_name == "long" else "sell"
+                px = ask if side == "buy" else bid
+                parent = act.get("parent_id")
+                local = f"P{parent}-E"
+                self.pending.append(PendingAction(symbol=sym, action="entry", side=side, parent_id=parent,
+                    local_order_id=local, reason=act.get("reason","entry"), bar=bar_n, execution_ts_utc=ts,
+                    bid=bid, ask=ask, price=px, is_entry=True, local_parent_id=parent))
+                out["actions"].append("entry")
+            if acts:
+                st.pending_actions = [a for a in st.pending_actions if not (a.get("action") in ("entry","entry_after_exit") and int(a.get("due_bar", -1)) == bar_n)]
         return out
 
     # ---------- execution ----------
@@ -191,17 +218,20 @@ class PortfolioCoordinator:
                 mult = 100.0 if a.symbol.upper() == "XAUUSD" else 1.0
                 rate = self._fx_rate(a.symbol, fx_quotes)
                 remaining_gross_capacity = max(0.0, remaining_gross_capacity - qty * px * mult * rate)
+        self.persist_strategy_states()
         return results
 
     def _execute_action(self, a: PendingAction, *, ts_utc: str, fx_quotes: dict[str, float], market_marks: dict[str, dict[str, Any]], fx_sources: dict[str, dict[str, Any]], equity_snapshot: float | None) -> dict[str, Any]:
         sym = a.symbol
         mult = 100.0 if sym.upper() == "XAUUSD" else 1.0
         rate = self._fx_rate(sym, fx_quotes)
-        fx_source = fx_sources.get(sym) or {"source_symbol": sym if not sym.upper().endswith('USD') else 'USD', "source_ts": ts_utc, "source_price": (1.0/rate if not sym.upper().endswith('USD') else 1.0), "direction": ("identity" if sym.upper().endswith('USD') else fx_source_for_symbol(sym)[1]), "mode": "decision"}
-        # ensure source_ts present
-        if 'source_ts' not in fx_source and 'source_date' not in fx_source:
-            fx_source = dict(fx_source)
-            fx_source['source_ts'] = ts_utc
+        if sym.upper().endswith('USD'):
+            fx_source = fx_sources.get(sym) or {"source_symbol": 'USD', "source_date": (ts_utc[:10] if ts_utc else None), "source_price": 1.0, "direction": "identity"}
+        else:
+            fx_source = fx_sources.get(sym)
+            if fx_source is None:
+                return {"status": "rejected", "reason": "missing_fx_source", "symbol": sym, "action": a.action}
+        # do not fabricate timestamps/prices; validation will reject missing/invalid
 
         qty = None
         if a.is_exit or a.is_flip_close:
@@ -252,37 +282,64 @@ class PortfolioCoordinator:
         if inst is None:
             return
         st = inst.st
+        from .indicators import HOLD_BARS
         if a.is_entry:
-            st.pos = "LONG" if a.side == "buy" else "SHORT"
+            # canonical: entry scheduled by on_bar_close/on_session_open; scheduled_exit_bar already set
+            st.state = "REVERSAL"
+            st.position_side = "long" if a.side == "buy" else "short"
+            st.position_qty = float(qty)
             st.current_parent_id = a.parent_id
             st.entry_bar = a.bar
-            st.entry_price = price
-            st.entry_qty = qty
-            # schedule exit at entry_bar + HOLD_BARS (frozen) - the signal already set this
-            if st.scheduled_exit_bar is None:
-                st.scheduled_exit_bar = (a.bar or 0) + 2  # HOLD_BARS default 2
+            st.entry_timestamp = a.execution_ts_utc
+            st.actual_entry_price = float(price)
+            st.last_fill_bar = a.bar
+            st.last_fill_price = float(price)
+            # If scheduled_exit_bar missing (should not happen for canonical flow), set canonical formula
+            if st.scheduled_exit_bar is None and a.bar is not None:
+                # entry at bar i means signal was at i-1 => scheduled exit i + HOLD_BARS? canonical sets i+1+HOLD_BARS at signal bar
+                # safest: entry_bar + HOLD_BARS
+                st.scheduled_exit_bar = int(a.bar) + HOLD_BARS
+            if st.scheduled_exit_bar is not None and a.bar is not None:
+                st.remaining_holding_bars = max(0, int(st.scheduled_exit_bar) - int(a.bar))
         elif a.is_exit:
-            st.pos = "FLAT"
-            st.current_parent_id = None
+            st.state = "FLAT"
+            st.position_side = None
+            st.position_qty = 0.0
+            st.actual_entry_price = None
             st.entry_bar = None
-            st.entry_price = None
-            st.entry_qty = None
+            st.entry_timestamp = None
+            st.last_fill_bar = a.bar
+            st.last_fill_price = float(price)
+            # keep current_parent_id? canonical closes parent; clear active position refs
+            st.current_parent_id = None
             st.scheduled_exit_bar = None
-            st.flip_active = False
-            st.flip_direction = None
+            st.remaining_holding_bars = None
+            st.flip_decision_bar = None
             st.flip_execution_bar = None
         elif a.is_flip_close:
-            # record realized in sleeve already done by account
-            st.pos = "FLAT"
+            # reversal closed, momentum pending open same bar; keep scheduled_exit_bar
+            st.state = "PENDING_FLIP"
+            st.position_side = None
+            st.position_qty = 0.0
+            st.last_fill_bar = a.bar
+            st.last_fill_price = float(price)
+            # remaining_holding_bars preserved relative to original schedule
+            if st.scheduled_exit_bar is not None and a.bar is not None:
+                st.remaining_holding_bars = max(0, int(st.scheduled_exit_bar) - int(a.bar))
         elif a.is_flip_open:
-            st.pos = "LONG" if a.side == "buy" else "SHORT"
+            st.state = "MOMENTUM"
+            st.position_side = "long" if a.side == "buy" else "short"
+            st.position_qty = float(qty)
             st.entry_bar = a.bar
-            st.entry_price = price
-            st.entry_qty = qty
-            st.flip_active = False
-            st.flip_direction = None
+            st.entry_timestamp = a.execution_ts_utc
+            st.actual_entry_price = float(price)
+            st.last_fill_bar = a.bar
+            st.last_fill_price = float(price)
+            st.flip_decision_bar = st.flip_decision_bar
             st.flip_execution_bar = None
-            # keep scheduled_exit_bar unchanged (frozen)
+            # keep original scheduled_exit_bar unchanged (frozen)
+            if st.scheduled_exit_bar is not None and a.bar is not None:
+                st.remaining_holding_bars = max(0, int(st.scheduled_exit_bar) - int(a.bar))
 
     # ---------- valuation / helpers ----------
     def _fx_rate(self, symbol: str, fx_quotes: dict[str, float]) -> float:
@@ -300,8 +357,7 @@ class PortfolioCoordinator:
             m = dict(market_marks.get(sym) or {})
             if 'quote_to_usd_rate' not in m and sym in fx_quotes:
                 m['quote_to_usd_rate'] = fx_quotes[sym]
-            if 'source_ts' not in m and 'source_date' not in m:
-                m['source_ts'] = ts_utc
+            # do not fabricate FX timestamps; require caller to provide valid observation
             if 'bid' not in m or 'ask' not in m:
                 # cannot value
                 continue
@@ -343,9 +399,29 @@ class PortfolioCoordinator:
     def record_daily_valuation(self, *, date: str, marks: dict[str, dict[str, Any]], ts_utc: str | None = None) -> dict[str, Any]:
         return self.account.record_daily_valuation(date=date, marks=marks, ts_utc=ts_utc)
 
+    def persist_strategy_states(self) -> None:
+        from .database import transaction, utc_now
+        with transaction(self.account.conn):
+            for sym, inst in self.instruments.items():
+                self.account.conn.execute(
+                    """INSERT OR REPLACE INTO strategy_states(account_run_id,symbol,bar_index,state_json,updated_at_utc)
+                       VALUES (?,?,?,?,?)""",
+                    (self.account.account_run_id, sym, int(inst.st.last_processed_completed_bar),
+                     json.dumps(inst.get_state(), sort_keys=True), utc_now()),
+                )
+
     def restore(self) -> None:
         self.account.reload()
-        # strategy states are restored separately by caller if persisted
+        rows = self.account.conn.execute(
+            "SELECT symbol,state_json FROM strategy_states WHERE account_run_id=?",
+            (self.account.account_run_id,),
+        ).fetchall()
+        for r in rows:
+            sym = r["symbol"]
+            if sym not in self.instruments:
+                self.add_instrument(sym)
+            payload = json.loads(r["state_json"])
+            self.instruments[sym].restore_state(payload)
 
     def state_snapshot(self) -> dict[str, Any]:
         return {
