@@ -108,3 +108,43 @@ def test_case_d_future_fx_on_existing_position_mark_rejected(tmp_path):
     assert ('EURUSD' not in acct.positions) or abs(acct.positions['EURUSD'].quantity) == 0
     assert acct.cash_usd == pytest.approx(100000.0)
     acct.close()
+
+
+def test_case_e_contradictory_timestamp_fields_rejected(tmp_path):
+    p, acct = mk(tmp_path, 'e.db')
+    stage(acct, 'USDJPY|P1-E', 'USDJPY', 'buy', 100.0, 1, 1, 'entry')
+    r = acct.apply_fill(symbol='USDJPY', parent_id=1, local_parent_id=1, order_id='USDJPY|P1-E', local_order_id='P1-E',
+                        fill_id='F1', bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=100.0,
+                        price=100.0, bid=99.99, ask=100.0, multiplier=1.0, quote_to_usd_rate=0.01,
+                        fx_source={'source_symbol': 'USDJPY', 'source_ts': '2019-12-31T19:00:00Z', 'fx_source_ts': '2099-01-01T00:00:00Z',
+                                   'source_price': 100.0, 'direction': 'inverse'},
+                        event_identity='evtE', is_entry=True, initial_allocated_usd=1000.0)
+    assert r['status'] == 'rejected'
+    assert acct.conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0] == 0
+    acct.close()
+
+
+def test_case_f_incorrect_fx_conversion_rate_rejected(tmp_path):
+    p, acct = mk(tmp_path, 'f.db')
+    stage(acct, 'USDJPY|P1-E', 'USDJPY', 'buy', 100.0, 1, 1, 'entry')
+    r = acct.apply_fill(symbol='USDJPY', parent_id=1, local_parent_id=1, order_id='USDJPY|P1-E', local_order_id='P1-E',
+                        fill_id='F1', bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=100.0,
+                        price=100.0, bid=99.99, ask=100.0, multiplier=1.0, quote_to_usd_rate=1.0,
+                        fx_source={'source_symbol': 'USDJPY', 'source_ts': '2019-12-31T00:00:00Z', 'source_price': 100.0, 'direction': 'inverse'},
+                        event_identity='evtF', is_entry=True, initial_allocated_usd=1000.0)
+    assert r['status'] == 'rejected'
+    assert acct.conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0] == 0
+    acct.close()
+
+
+def test_case_g_timestamp_embedded_in_source_date_rejected(tmp_path):
+    p, acct = mk(tmp_path, 'g.db')
+    stage(acct, 'USDJPY|P1-E', 'USDJPY', 'buy', 100.0, 1, 1, 'entry')
+    r = acct.apply_fill(symbol='USDJPY', parent_id=1, local_parent_id=1, order_id='USDJPY|P1-E', local_order_id='P1-E',
+                        fill_id='F1', bar=1, execution_ts_utc='2020-01-01T00:00:00Z', side='buy', qty=100.0,
+                        price=100.0, bid=99.99, ask=100.0, multiplier=1.0, quote_to_usd_rate=0.01,
+                        fx_source={'source_symbol': 'USDJPY', 'source_date': '2020-01-01T19:00:00Z', 'source_price': 100.0, 'direction': 'inverse'},
+                        event_identity='evtG', is_entry=True, initial_allocated_usd=1000.0)
+    assert r['status'] == 'rejected'
+    assert acct.conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0] == 0
+    acct.close()

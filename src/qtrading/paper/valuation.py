@@ -67,10 +67,9 @@ def validate_fx_observation(*, symbol: str, fx_source: dict[str, Any] | None, qu
     purpose: execution|valuation
     mode: decision|mark
     """
-    from datetime import timezone
+    from datetime import datetime, timezone
     quote = quote_currency(symbol)
     if quote == "USD":
-        # identity
         if quote_to_usd_rate is not None and abs(float(quote_to_usd_rate) - 1.0) > 1e-9:
             raise ValueError("USD identity rate must be 1.0")
         return {"status": "ok", "quote_currency": quote, "rate": 1.0, "direction": "identity"}
@@ -78,59 +77,93 @@ def validate_fx_observation(*, symbol: str, fx_source: dict[str, Any] | None, qu
         raise ValueError("missing or invalid quote_to_usd_rate")
     if fx_source is None or not isinstance(fx_source, dict):
         raise ValueError("missing fx_source")
-    # required timestamp
-    ts_raw = fx_source.get('source_ts') or fx_source.get('fx_source_ts') or fx_source.get('observation_ts')
+
+    # contradictory timestamp fields
+    ts_candidates = []
+    for k in ('source_ts', 'fx_source_ts', 'observation_ts'):
+        v = fx_source.get(k)
+        if v is not None and str(v).strip() != '':
+            ts_candidates.append((k, parse_ts_utc(str(v), field=k)))
+    if len(ts_candidates) > 1:
+        base = ts_candidates[0][1]
+        for k, dt in ts_candidates[1:]:
+            if dt != base:
+                raise ValueError("contradictory fx timestamp fields")
+
     date_raw = fx_source.get('source_date')
+    ts_raw = fx_source.get('source_ts') or fx_source.get('fx_source_ts') or fx_source.get('observation_ts')
     if ts_raw is None and date_raw is None:
         raise ValueError("missing fx observation timestamp")
-    # parse execution ts
     if execution_ts_utc is None:
         raise ValueError("missing execution timestamp")
     ex_dt = parse_ts_utc(str(execution_ts_utc), field='execution_ts_utc')
-    # determine observation datetime
+
     obs_dt = None
     obs_date = None
     if ts_raw is not None:
         obs_dt = parse_ts_utc(str(ts_raw), field='fx_source_ts')
         obs_date = obs_dt.date()
         if date_raw is not None:
-            # contradictory?
-            try:
-                # date_raw may be date-only
-                dr = str(date_raw).strip()[:10]
-                if dr != obs_date.isoformat():
+            drs = str(date_raw).strip()
+            if 'T' in drs or (' ' in drs and len(drs) > 10):
+                dr_dt = parse_ts_utc(drs, field='source_date')
+                if dr_dt > ex_dt:
+                    raise ValueError("future FX observation")
+                if dr_dt.date() != obs_date:
                     raise ValueError("contradictory fx source_date/source_ts")
-            except ValueError:
-                raise
+            else:
+                if len(drs) != 10:
+                    raise ValueError("invalid fx source_date format")
+                try:
+                    datetime.fromisoformat(drs)
+                except Exception as e:
+                    raise ValueError("invalid fx source_date") from e
+                if drs != obs_date.isoformat():
+                    raise ValueError("contradictory fx source_date/source_ts")
     elif date_raw is not None:
-        dr = str(date_raw).strip()
-        # date-only observation
-        try:
-            from datetime import datetime
-            obs_date = datetime.fromisoformat(dr[:10]).date()
-        except Exception as e:
-            raise ValueError("invalid fx source_date") from e
-        # represent as end-of-day? No - for decision mode previous close date is enough; for timestamp comparison treat as date
-        obs_dt = None
-    # future observation check
+        drs = str(date_raw).strip()
+        if 'T' in drs or (' ' in drs and len(drs) > 10):
+            obs_dt = parse_ts_utc(drs, field='source_date')
+            obs_date = obs_dt.date()
+        else:
+            if len(drs) != 10:
+                raise ValueError("invalid fx source_date format")
+            try:
+                obs_date = datetime.fromisoformat(drs[:10]).date()
+            except Exception as e:
+                raise ValueError("invalid fx source_date") from e
+
     if obs_dt is not None:
         if obs_dt > ex_dt:
             raise ValueError("future FX observation")
     else:
-        # date-only
+        if obs_date is None:
+            raise ValueError("missing fx observation timestamp")
         if obs_date > ex_dt.date():
             raise ValueError("future FX observation")
-    # historical decision previous-close rule for non-USD
+
     env = str(environment).upper()
     is_historical = env in ("HISTORICAL_REPLAY",)
     if is_historical and mode == "decision":
-        # strictly previous available D1 close: source date must be < execution date
         if obs_date is None or obs_date >= ex_dt.date():
             raise ValueError("historical decision FX must use strictly previous D1 close")
-    # mark mode: same-day allowed only for mark/EOD purpose (not decision)
-    if mode == "mark" and purpose == "decision":
-        # shouldn't happen
-        pass
+
+    # validate source/currency/direction/rate
+    src, direction = fx_source_for_symbol(symbol)
+    if src is not None:
+        fx_sym = fx_source.get('source_symbol') or fx_source.get('fx_source_symbol')
+        if fx_sym is not None and str(fx_sym).upper() != str(src).upper():
+            if not (str(fx_sym).upper() == 'USD' and quote == 'USD'):
+                raise ValueError("fx source symbol mismatch")
+        fx_dir = fx_source.get('direction') or fx_source.get('fx_direction')
+        if fx_dir is not None and str(fx_dir) != str(direction):
+            raise ValueError("fx direction mismatch")
+        fx_price = fx_source.get('source_price') or fx_source.get('fx_source_price')
+        if fx_price is not None:
+            expected = rate_from_source(direction=direction, source_price=float(fx_price))
+            if abs(float(expected) - float(quote_to_usd_rate)) > 1e-9:
+                raise ValueError("fx conversion rate mismatch")
+
     return {"status": "ok", "quote_currency": quote, "rate": float(quote_to_usd_rate), "obs_dt": obs_dt.isoformat() if obs_dt else None, "obs_date": obs_date.isoformat() if obs_date else None}
 
 

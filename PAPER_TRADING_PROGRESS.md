@@ -124,5 +124,13 @@ Baseline: 6878f30a2a1e71f916fa431528581f28b2f3171d (3C.2 partial).
 - Regression: `tests/test_paper_fx_causality.py` (4 passed). Targeted 3C.2A suites still passing after fixture timestamp updates.
 - Phase 2-7 (coordinator/synthetic portfolio/full 3C.2B demo/tests/report) NOT completed in this session.
 
+- Additional FX validation fixes: contradictory timestamp fields rejected; FX rate validated against source price+direction; timestamp embedded in source_date rejected/parsed. (`tests/test_paper_fx_causality.py` 7 passed)
+
+### Phase 2 (partial, this session)
+- Replaced facade-only `src/qtrading/paper/portfolio.py` with real `PortfolioCoordinator` (shared account, deterministic pending-action processing, common equity snapshot, gross-cap incremental enforcement, DB-staged orders + PortfolioAccount fills, restart via account reload).
+- Added `tests/test_paper_portfolio_coordinator.py` (4 passed): common snapshot/multi-instrument, deterministic order independence, gross cap, restart consistency.
+- Targeted paper regression: 69 passed, 2 warnings.
+- Not completed: full StrategyC event-loop integration, `scripts/demo_paper_portfolio.py`, full chronological reconciliation/demo evidence, full 3C.2B required test matrix/report evidence, full repo rerun.
+
 ### Next step
-- Complete 3C.2B Phase 2-7 (portfolio coordinator, synthetic demo, full tests/evidence) before 3C.3. No MT5/dashboard/backup/prospective activation.
+- Complete 3C.2B remaining integration/demo/tests/evidence, then 3C.3. No MT5/dashboard/backup/prospective activation.
