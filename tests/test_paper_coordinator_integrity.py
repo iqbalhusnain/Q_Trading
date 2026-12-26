@@ -68,7 +68,7 @@ def _open_coord(db_path, *, make_new=False, account_run_id='run1'):
 def _step(coord, row):
     ts = row['date'] + 'T00:00:00Z'
     i = row['bar_index']
-    coord.on_open('EURUSD', {'bar': i, 'open': row['open'], 'bid': row['open'], 'ask': row['open'] + row['spread'], 'ts_utc': ts})
+    coord.on_open('EURUSD', {'bar': i, 'open': row['open'], 'bid': row['open'], 'ask': row['open'] + row['spread'], 'ts_utc': ts, 'quote_ts_utc': ts})
     coord.process_pending(ts_utc=ts, market_marks={'EURUSD': {'bid': row['open'], 'ask': row['open'] + row['spread'], 'quote_to_usd_rate': 1.0}})
     coord.on_completed_bar('EURUSD', row)
 
@@ -164,7 +164,7 @@ def _atomic_failure_case(tmp_path, name, rows, setup_upto_bar, fail_bar, expecte
     row = [r for r in rows if r['bar_index'] == fail_bar][0]
     ts = row['date'] + 'T00:00:00Z'
     i = row['bar_index']
-    coord.on_open('EURUSD', {'bar': i, 'open': row['open'], 'bid': row['open'], 'ask': row['open'] + row['spread'], 'ts_utc': ts})
+    coord.on_open('EURUSD', {'bar': i, 'open': row['open'], 'bid': row['open'], 'ask': row['open'] + row['spread'], 'ts_utc': ts, 'quote_ts_utc': ts})
     with pytest.raises(Exception):
         coord.process_pending(ts_utc=ts, market_marks={'EURUSD': {'bid': row['open'], 'ask': row['open'] + row['spread'], 'quote_to_usd_rate': 1.0}})
     # immediate in-memory consistency
@@ -195,7 +195,7 @@ def _atomic_failure_case(tmp_path, name, rows, setup_upto_bar, fail_bar, expecte
     # re-attempt fail_bar open/pending (no trigger now) then close; then continue
     rowf = [r for r in rows if r['bar_index'] == fail_bar][0]
     tsf = rowf['date'] + 'T00:00:00Z'
-    coord3.on_open('EURUSD', {'bar': fail_bar, 'open': rowf['open'], 'bid': rowf['open'], 'ask': rowf['open'] + rowf['spread'], 'ts_utc': tsf})
+    coord3.on_open('EURUSD', {'bar': fail_bar, 'open': rowf['open'], 'bid': rowf['open'], 'ask': rowf['open'] + rowf['spread'], 'ts_utc': tsf, 'quote_ts_utc': tsf})
     coord3.process_pending(ts_utc=tsf, market_marks={'EURUSD': {'bid': rowf['open'], 'ask': rowf['open'] + rowf['spread'], 'quote_to_usd_rate': 1.0}})
     coord3.on_completed_bar('EURUSD', rowf)
     for row in rows:
@@ -411,7 +411,7 @@ def test_defect3_missing_bid_ask_not_fabricated(tmp_path):
     row = rows[611]
     ts = row['date'] + 'T00:00:00Z'
     # missing bid/ask
-    out = coord.on_open('EURUSD', {'bar': 611, 'open': row['open'], 'ts_utc': ts})
+    out = coord.on_open('EURUSD', {'bar': 611, 'open': row['open'], 'ts_utc': ts, 'quote_ts_utc': ts})
     res = coord.process_pending(ts_utc=ts, market_marks={'EURUSD': {'bid': row['open'], 'ask': row['open']+row['spread'], 'quote_to_usd_rate': 1.0}})
     assert len(res) == 0
     pos = acct.positions.get('EURUSD')
@@ -423,11 +423,11 @@ def test_defect3_missing_bid_ask_not_fabricated(tmp_path):
     assert len(incidents) >= 1
 
     # subsequent valid quote delivery should execute
-    out2 = coord.on_open('EURUSD', {'bar': 611, 'open': row['open'], 'bid': row['open'], 'ask': row['open']+row['spread'], 'ts_utc': ts})
+    out2 = coord.on_open('EURUSD', {'bar': 611, 'open': row['open'], 'bid': row['open'], 'ask': row['open']+row['spread'], 'ts_utc': ts, 'quote_ts_utc': ts})
     res2 = coord.process_pending(ts_utc=ts, market_marks={'EURUSD': {'bid': row['open'], 'ask': row['open']+row['spread'], 'quote_to_usd_rate': 1.0}})
     assert any(r.get('status') == 'ok' for r in res2)
     # duplicate delivery (same bar/event) should not duplicate fill
-    out3 = coord.on_open('EURUSD', {'bar': 611, 'open': row['open'], 'bid': row['open'], 'ask': row['open']+row['spread'], 'ts_utc': ts})
+    out3 = coord.on_open('EURUSD', {'bar': 611, 'open': row['open'], 'bid': row['open'], 'ask': row['open']+row['spread'], 'ts_utc': ts, 'quote_ts_utc': ts})
     res3 = coord.process_pending(ts_utc=ts, market_marks={'EURUSD': {'bid': row['open'], 'ask': row['open']+row['spread'], 'quote_to_usd_rate': 1.0}})
     fills2 = list(acct.conn.execute('SELECT * FROM fills').fetchall())
     assert len(fills2) == 1
@@ -442,7 +442,7 @@ def test_defect3_invalid_quotes_rejected(tmp_path):
         _step(coord, row)
     row = rows[611]
     ts = row['date'] + 'T00:00:00Z'
-    base = {'bar': 611, 'open': row['open'], 'ts_utc': ts}
+    base = {'bar': 611, 'open': row['open'], 'ts_utc': ts, 'quote_ts_utc': ts}
 
     bads = [
         {'bid': None, 'ask': 1.0},
@@ -461,9 +461,10 @@ def test_defect3_invalid_quotes_rejected(tmp_path):
         pos = acct.positions.get('EURUSD')
         assert pos is None or pos.quantity == 0.0
 
-    # future quote timestamp
-    out = coord.on_open('EURUSD', {'bar': 611, 'open': row['open'], 'bid': row['open'], 'ask': row['open']+row['spread'], 'ts_utc': '2099-01-01T00:00:00Z'})
-    coord.process_pending(ts_utc='2099-01-01T00:00:00Z', market_marks={'EURUSD': {'bid': row['open'], 'ask': row['open']+row['spread'], 'quote_to_usd_rate': 1.0}})
+    # future quote timestamp relative to the execution event timestamp
+    out = coord.on_open('EURUSD', {'bar': 611, 'open': row['open'], 'bid': row['open'], 'ask': row['open']+row['spread'],
+                                   'ts_utc': ts, 'quote_ts_utc': '2099-01-01T00:00:00Z'})
+    coord.process_pending(ts_utc=ts, market_marks={'EURUSD': {'bid': row['open'], 'ask': row['open']+row['spread'], 'quote_to_usd_rate': 1.0}})
     assert acct.cash_usd == pytest.approx(100000.0)
     pos = acct.positions.get('EURUSD')
     assert pos is None or pos.quantity == 0.0

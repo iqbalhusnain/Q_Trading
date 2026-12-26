@@ -49,7 +49,7 @@ def _open_coord(db_path, *, make_new=False):
 def _step(coord, row):
     ts = row['date'] + 'T00:00:00Z'
     i = row['bar_index']
-    coord.on_open('EURUSD', {'bar': i, 'open': row['open'], 'bid': row['open'], 'ask': row['open'] + row['spread'], 'ts_utc': ts})
+    coord.on_open('EURUSD', {'bar': i, 'open': row['open'], 'bid': row['open'], 'ask': row['open'] + row['spread'], 'ts_utc': ts, 'quote_ts_utc': ts})
     coord.process_pending(ts_utc=ts, market_marks={'EURUSD': {'bid': row['open'], 'ask': row['open'] + row['spread'], 'quote_to_usd_rate': 1.0}})
     coord.on_completed_bar('EURUSD', row)
 

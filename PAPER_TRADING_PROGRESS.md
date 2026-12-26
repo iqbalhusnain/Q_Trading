@@ -1,4 +1,4 @@
-# Paper Trading Progress
+﻿# Paper Trading Progress
 
 Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 
@@ -6,12 +6,12 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 
 | Milestone | Status | Notes |
 |---|---|---|
-| 3A — Remaining timing correction and frozen paper protocol | PASS | Fixed portfolio replay gross-exposure cap to use decision-time (prev-bar/prev-FX) exposure during sequential entry sizing; added regression tests. Frozen historical portfolio results unchanged. Protocol frozen in `docs/PAPER_TRADING_PROTOCOL_V1.md`. |
-| 3B — Production Strategy C state machine and historical parity | NOT STARTED | Reuse verified `scripts/strategy_execution.py` / `scripts/mr_alpha.py` logic; implement persistent C state machine and historical parity harness. |
-| 3C — Persistent simulated account, SQLite and independent verifier | NOT STARTED | SQLite transactional accounting, restart-safe/idempotent state, backups/integrity checks, independent verifier. |
-| 3D — Read-only MT5 adapter and automated execution scheduler | NOT STARTED | Read-only MT5 market-data adapter (no order submission), session/completed-bar detection, pending-order scheduler, missed-execution policy. |
-| 3E — Professional dashboard and notifications | NOT STARTED | Localhost FastAPI+HTML/CSS/JS/Plotly dashboard, local Windows notifications, exports. |
-| 3F — Windows installation, recovery tests and operational readiness | NOT STARTED | Windows launchers, isolated venv/pinned deps, recovery/crash/duplicate-startup tests, readiness report. |
+| 3A â€” Remaining timing correction and frozen paper protocol | PASS | Fixed portfolio replay gross-exposure cap to use decision-time (prev-bar/prev-FX) exposure during sequential entry sizing; added regression tests. Frozen historical portfolio results unchanged. Protocol frozen in `docs/PAPER_TRADING_PROTOCOL_V1.md`. |
+| 3B â€” Production Strategy C state machine and historical parity | NOT STARTED | Reuse verified `scripts/strategy_execution.py` / `scripts/mr_alpha.py` logic; implement persistent C state machine and historical parity harness. |
+| 3C â€” Persistent simulated account, SQLite and independent verifier | NOT STARTED | SQLite transactional accounting, restart-safe/idempotent state, backups/integrity checks, independent verifier. |
+| 3D â€” Read-only MT5 adapter and automated execution scheduler | NOT STARTED | Read-only MT5 market-data adapter (no order submission), session/completed-bar detection, pending-order scheduler, missed-execution policy. |
+| 3E â€” Professional dashboard and notifications | NOT STARTED | Localhost FastAPI+HTML/CSS/JS/Plotly dashboard, local Windows notifications, exports. |
+| 3F â€” Windows installation, recovery tests and operational readiness | NOT STARTED | Windows launchers, isolated venv/pinned deps, recovery/crash/duplicate-startup tests, readiness report. |
 
 ## 3A verification evidence (completed this session)
 
@@ -152,3 +152,33 @@ Baseline: 6878f30a2a1e71f916fa431528581f28b2f3171d (3C.2 partial).
 
 ### Next step
 - Complete remaining 3C.2B evidence/demo (chronological ledger + full synthetic scenario evidence pack), full coordinator/StrategyC parity proof beyond this exact case, then 3C.3. No MT5/dashboard/backup/prospective activation.
+
+## 2026-12-26 - Assignment 3C.2B.4 (quote causality + decision-time valuation/exposure controls + synthetic demo)
+
+Baseline HEAD at start: `8374d7a0add42b999117553afb6a3cbc3587002d`.
+
+### Part 1 - Quote causality
+- `PortfolioCoordinator.on_open` validates quote availability against actual execution event time (`ts_utc` / `event_ts_utc`) before staging; wall clock is not used.
+- Rejects missing/malformed/future quote timestamps and malformed/missing execution timestamps. Configurable staleness bound (`max_quote_staleness_sec`) is evaluated against event time. Timestamps normalized to UTC (tz-aware required; naive rejected as ambiguous).
+- Durable `accounting_incidents` recorded (quote_causality/reason-specific); pending canonical actions and financial state preserved on rejection. A subsequent valid quote executes exactly once.
+- `process_pending` revalidates preserved pending actions against its execution `ts_utc` (prevents stale staged actions from bypassing event-time checks).
+- `PendingAction` carries `quote_ts_utc` and `event_ts_utc`; legacy pending actions remain compatible.
+- Tests: `tests/test_paper_quote_causality.py` (9 passed) covering required failing-before/passing-after case (2021-09-03 exec vs 2021-09-04 quote), 1s-ahead, missing/malformed, tz-equivalent, identical, stale, delayed valid + duplicate, mocked wall clocks, and all four execution paths (entry, flip_close, flip_open, scheduled exit).
+
+### Part 2 - Decision-time valuation / exposure controls
+- `_validate_position_mark` independently validates existing-position decision-time marks (bid/ask presence/finite/positive/non-crossed, mark_ts not in future/stale-vs-event) and conversion FX (identity USD only; non-USD requires explicit source/rate/timestamp, no FX=1.0 fallback, no entry-price substitution).
+- `_valuation_state` / `process_pending` block new risk-increasing allocations when valuation is incomplete and record durable `incomplete_decision_valuation` + per-symbol incidents (`blocked_new_allocation`). Incomplete-valuation opens remain retryable; terminal cap rejections consume canonical actions (and release blocked `PENDING_ENTRY` / `PENDING_FLIP` state).
+- Risk-reducing liquidations (exit/flip_close) still execute with actual execution prices; no cash substituted for equity and no fabricated marks.
+- `_equity_snapshot` / `_gross_exposure_usd` now raise on incomplete valuation instead of silently skipping marks or falling back to entry prices.
+- Tests: `tests/test_paper_exposure_controls.py` (17 passed) covering missing mark, missing non-USD FX, invalid/stale/future mark, true unrealized loss/profit capacity, binding 1.0x gross cap, partial-cap fill, simultaneous exits/entries, and the required failing-before/passing-after missing-mark case.
+
+### Part 3 - Synthetic multi-instrument portfolio demo
+- `scripts/demo_paper_portfolio.py` drives real `PortfolioCoordinator` + `StrategyCInstrument` + `PortfolioAccount` (SQLite) over deterministic synthetic 860-bar data (EURUSD, USDJPY, EURCHF, XAUUSD, AUDCAD; no MT5, no optimization).
+- Covers long/short reversals, confirmed reversal liquidation then momentum, shared-open liquidation/re-entry, multiple simultaneous entries, non-USD FX (USDJPY inverse, EURCHF->USDCHF inverse, AUDCAD->USDCAD inverse), metal multiplier (XAUUSD 100), unequal spreads, daily MTM with no fills, binding gross-exposure cap, restart during open position, restart between flip legs (controlled mid-flip persistence window), and duplicate event delivery.
+- Independent first-principles ledger reconciles qty/price/realized/cash/equity/FX/sleeves; discrepancies <= 1e-6 USD (observed max 1.8189894035458565e-12). Uninterrupted vs restart ledgers identical (max discrepancy 0.0).
+
+### Verification
+- `tests/test_paper_quote_causality.py tests/test_paper_exposure_controls.py tests/test_paper_coordinator_integrity.py tests/test_paper_coordinator_real_lifecycle.py`: 37 passed, 2 dependency warnings.
+- Full repo: `336 passed, 2 warnings` (`python -m pytest -q`).
+- Preserved 8-fill lifecycle values unchanged: final equity `100003.3610237302` (and cash `99997.31495254203` in the extended 8-fill fixture).
+- Evidence: `results/paper_trading_3c2b/` (synthetic_fills.csv, synthetic_daily_equity.csv, synthetic_reconciliation.csv, restart_comparison.csv, quote_causality_tests.csv, exposure_control_tests.csv, acceptance_summary.json, repair_evidence.json).

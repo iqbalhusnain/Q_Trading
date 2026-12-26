@@ -1,36 +1,49 @@
 {
-  "assignment": "3C.2B.2",
-  "status": "partial_pass_lifecycle_repro",
-  "genuine_lifecycle_test": {
-    "standalone_reference_fills": 4,
-    "coordinator_fills": 4,
-    "final_equity_usd": 100003.3610237302,
-    "max_discrepancy_usd": 1e-06,
-    "parent_count": 1,
-    "restart_checkpoints_passed": [
-      610,
-      611,
-      613,
-      614,
-      630,
-      631,
-      632
+  "assignment": "3C.2B.4",
+  "decision_time_valuation_fix": {
+    "entry_price_substitution_removed": true,
+    "failing_before_passing_after": {
+      "missing_existing_mark": {
+        "after": "rejected incomplete_valuation with incomplete_decision_valuation+incomplete_valuation incidents",
+        "before": "filled qty=2746.8301579976705 at 1.3002 using cash as equity and 55000 gross, no incident"
+      }
+    },
+    "fx_default_1_0_removed": true,
+    "incomplete_valuation_blocks_new_allocations": true,
+    "risk_reducing_liquidations_unblocked": true,
+    "silent_mark_skips_removed": true
+  },
+  "quote_causality_fix": {
+    "delayed_valid_quote_executes_exactly_once": true,
+    "deterministic_replay": true,
+    "event_time_authority": "execution event ts_utc (wall clock unused)",
+    "failing_before_passing_after": {
+      "quote_day_after_exec": {
+        "after": "reason=future_quote_timestamp, 0 fills, durable incident",
+        "before": "staged entry + 1 fill, no incident"
+      }
+    },
+    "pending_actions_preserved_on_rejection": true,
+    "rejection_reasons": [
+      "missing_quote_timestamp",
+      "malformed_quote_timestamp",
+      "future_quote_timestamp",
+      "stale_quote",
+      "missing_execution_timestamp",
+      "missing_bid_ask",
+      "nonfinite_quote",
+      "nonpositive_quote",
+      "crossed_quote",
+      "quote_execution_timestamp_mismatch",
+      "malformed_execution_timestamp"
     ],
-    "signed_qty_invariant_checked_every_bar": true,
-    "manual_injection_used": false
+    "tz_normalized_to_utc": true
   },
-  "targeted_tests_passed": {
-    "paper_coordinator_real_lifecycle": 2,
-    "paper_portfolio_coordinator": 4,
-    "paper_coordinator_repairs": 3,
-    "paper_fx_causality": 7,
-    "paper_account_3c2_3c2a_final_subset": 48
-  },
-  "not_done": [
-    "full 3C.2B synthetic demo/chronological ledger/evidence pack",
-    "full coordinator/StrategyC event-loop parity beyond exact synthetic scenario",
-    "full required 3C.2B test matrix/report evidence",
-    "independent account verifier / historical replay / corruption suite / backup-restore",
-    "MT5/dashboard/launchers/prospective activation"
-  ]
+  "status": "pass",
+  "tests": {
+    "exposure_controls_new": 17,
+    "full_pytest": "336 passed, 2 warnings",
+    "quote_causality_new": 9,
+    "targeted_paper_suites": "37 passed"
+  }
 }

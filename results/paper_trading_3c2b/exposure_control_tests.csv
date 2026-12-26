@@ -1,0 +1,6 @@
+case,expected,fills,result_status,incident_categories,status
+missing_existing_mark,block_new_allocation,1,incomplete_valuation,"incomplete_decision_valuation,incomplete_valuation",PASS
+future_existing_mark,block_new_allocation,1,incomplete_valuation,"incomplete_decision_valuation,incomplete_valuation",PASS
+missing_non_usd_fx,block_new_allocation,1,incomplete_valuation,"incomplete_decision_valuation,incomplete_valuation",PASS
+complete_valuation_loss,execute_with_true_capacity,2,ok,,PASS
+risk_reducing_liquidation_unblocked,execute,2,ok,,PASS

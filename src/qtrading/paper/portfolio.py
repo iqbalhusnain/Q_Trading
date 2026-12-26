@@ -30,7 +30,9 @@ class PendingAction:
     local_order_id: str
     reason: str = ""
     bar: int | None = None
-    execution_ts_utc: str | None = None
+    execution_ts_utc: str | None = None  # canonical UTC execution event timestamp
+    quote_ts_utc: str | None = None      # separate quote observation timestamp (UTC)
+    event_ts_utc: str | None = None      # execution event timestamp (UTC)
     bid: float | None = None
     ask: float | None = None
     price: float | None = None  # execution price (bid/ask side)
@@ -48,6 +50,12 @@ class PortfolioCoordinator:
         self.pending: list[PendingAction] = []
         self.fill_log: list[dict[str, Any]] = []
         self._bar_counter: dict[str, int] = {}
+        # Idempotency for duplicate delivery of the same session-open quote event.
+        self._seen_open_events: set[tuple[Any, ...]] = set()
+        # Causal freshness policy relative to the execution event timestamp (not wall clock).
+        # None disables the corresponding staleness bound; configured values are seconds.
+        self.max_quote_staleness_sec: float | None = None
+        self.max_mark_staleness_sec: float | None = None
         if instruments:
             for sym in instruments:
                 self.add_instrument(sym)
@@ -66,17 +74,61 @@ class PortfolioCoordinator:
         self.persist_strategy_states()
         return res
 
-    def on_open(self, symbol: str, bar: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _normalize_ts_utc(value: Any, field: str) -> "datetime":
+        """Normalize timezone-aware ISO timestamp (or YYYY-MM-DD date) to UTC.
+
+        Naive datetimes are rejected as ambiguous; malformed/missing raise ValueError.
+        """
+        from .valuation import parse_ts_utc
+        if value is None:
+            raise ValueError(f"missing {field}")
+        s = str(value).strip()
+        if not s:
+            raise ValueError(f"missing {field}")
+        if len(s) == 10 and s[4] == "-" and s[7] == "-":
+            from datetime import date as _date
+            _date.fromisoformat(s)  # validate date-only
+            s = s + "T00:00:00Z"
+        return parse_ts_utc(s, field=field)
+
+    def _check_quote_causality(self, *, event_raw: Any, quote_raw: Any, bar: dict[str, Any],
+                               category_prefix: str = "") -> tuple[str | None, str | None, str | None]:
+        """Validate quote observation against the actual execution event time.
+
+        Returns (reason, event_ts_iso, quote_ts_iso). Never uses wall clock.
+        """
+        try:
+            ets = self._normalize_ts_utc(event_raw, "execution_ts_utc")
+        except Exception:
+            return "missing_execution_timestamp", None, None
+        if quote_raw is None or not str(quote_raw).strip():
+            return "missing_quote_timestamp", ets.isoformat(), None
+        try:
+            qts = self._normalize_ts_utc(quote_raw, "quote_ts_utc")
+        except Exception:
+            return "malformed_quote_timestamp", ets.isoformat(), None
+        if qts > ets:
+            return "future_quote_timestamp", ets.isoformat(), qts.isoformat()
+        max_stale_sec = getattr(self, "max_quote_staleness_sec", None)
+        if max_stale_sec is not None and (ets - qts).total_seconds() > float(max_stale_sec):
+            return "stale_quote", ets.isoformat(), qts.isoformat()
+        return None, ets.isoformat(), qts.isoformat()
+
+    def on_open(self, symbol: str, bar: dict[str, Any], *, event_ts_utc: Any = None) -> dict[str, Any]:
         """Process session open using canonical Strategy C state/pending_actions.
 
-        bar must include: bar(int), bid, ask, ts_utc (or date). open is optional.
-        Produces pending execution actions; no internal engine execution.
+        bar must include: bar(int), bid, ask, ts_utc (execution event timestamp),
+        quote_ts_utc (independent quote observation timestamp). open is optional.
+        Quote availability is validated against the execution event timestamp only;
+        wall-clock time plays no role. Produces pending execution actions; no fills.
         """
         inst = self._require(symbol)
         st = inst.st
         sym = symbol
         bar_n = int(bar["bar"])
-        ts = str(bar.get("ts_utc") or bar.get("date") or "")
+        event_raw = event_ts_utc if event_ts_utc is not None else bar.get("ts_utc")
+        quote_raw = bar.get("quote_ts_utc") or bar.get("quote_observation_ts_utc") or bar.get("observation_ts_utc")
         out = {"symbol": sym, "bar": bar_n, "actions": []}
 
         # Require explicit valid bid/ask (no fabrication from open).
@@ -99,27 +151,28 @@ class PortfolioCoordinator:
                     quote_invalid_reason = "nonpositive_quote"
                 elif ask < bid:
                     quote_invalid_reason = "crossed_quote"
-        # quote timestamp validation (future/stale policy)
-        if quote_invalid_reason is None and ts:
-            try:
-                from .valuation import parse_ts_utc
-                from .database import utc_now as _utc_now
-                qts = parse_ts_utc(ts)
-                now = parse_ts_utc(_utc_now())
-                if (qts - now).total_seconds() > 300:
-                    quote_invalid_reason = "future_quote_timestamp"
-                # stale quote policy: reject if quote is older than configured max staleness (default: none/disabled)
-                max_stale_sec = getattr(self, 'max_quote_staleness_sec', None)
-                if max_stale_sec is not None and (now - qts).total_seconds() > float(max_stale_sec):
-                    quote_invalid_reason = "stale_quote"
-            except Exception:
-                if quote_invalid_reason is None:
-                    quote_invalid_reason = "invalid_quote_timestamp"
+
+        causality_reason, ts, quote_ts = self._check_quote_causality(
+            event_raw=event_raw, quote_raw=quote_raw, bar=bar)
+        event_key = (sym, bar_n, ts, quote_ts, str(raw_bid), str(raw_ask))
+        if event_key in self._seen_open_events:
+            out["status"] = "duplicate"
+            out["actions"] = []
+            return out
+        self._seen_open_events.add(event_key)
+        if quote_invalid_reason is None:
+            quote_invalid_reason = causality_reason
         if quote_invalid_reason is not None:
-            self._record_quote_incident(sym, bar_n, ts, quote_invalid_reason, bar)
+            self._record_quote_incident(sym, bar_n, quote_ts or str(quote_raw or ""), quote_invalid_reason, bar,
+                                        event_ts_utc=ts, quote_ts_utc=quote_ts)
+            out["status"] = "rejected"
+            out["reason"] = quote_invalid_reason
             return out
         bid = float(raw_bid)
         ask = float(raw_ask)
+
+        def _pending_kwargs() -> dict[str, Any]:
+            return {"execution_ts_utc": ts, "event_ts_utc": ts, "quote_ts_utc": quote_ts}
 
         def _side_to_order(side_name: str) -> tuple[str, float]:
             s = str(side_name).lower()
@@ -135,7 +188,7 @@ class PortfolioCoordinator:
             px = bid if side == "sell" else ask
             parent = st.current_parent_id
             self.pending.append(PendingAction(symbol=sym, action="exit", side=side, parent_id=parent,
-                local_order_id=f"P{parent}-X", reason="scheduled_exit", bar=bar_n, execution_ts_utc=ts,
+                local_order_id=f"P{parent}-X", reason="scheduled_exit", bar=bar_n, **_pending_kwargs(),
                 bid=bid, ask=ask, price=px, is_exit=True, local_parent_id=parent))
             # pending flip actions are cleared on confirmed exit execution
             out["actions"].append("exit")
@@ -145,7 +198,7 @@ class PortfolioCoordinator:
                 side, px = _side_to_order(act.get("side"))
                 parent2 = act.get("parent_id")
                 pa = PendingAction(symbol=sym, action="entry", side=side, parent_id=parent2,
-                    local_order_id=f"P{parent2}-E", reason=act.get("reason","fresh_signal_after_scheduled_exit"), bar=bar_n, execution_ts_utc=ts,
+                    local_order_id=f"P{parent2}-E", reason=act.get("reason","fresh_signal_after_scheduled_exit"), bar=bar_n, **_pending_kwargs(),
                     bid=bid, ask=ask, price=px, is_entry=True, local_parent_id=parent2)
                 pa._signal_meta = {k: act.get(k) for k in ("signal_bar","signal_direction","signal_z","er_t","vol_t")}  # type: ignore[attr-defined]
                 self.pending.append(pa)
@@ -163,7 +216,7 @@ class PortfolioCoordinator:
                 mom_side = act.get("side") or ("short" if st.position_side == "long" else "long")
                 side_open, px_open = _side_to_order(mom_side)
                 self.pending.append(PendingAction(symbol=sym, action="flip_open", side=side_open, parent_id=parent,
-                    local_order_id=f"P{parent}-MO", reason="flip_momentum_open", bar=bar_n, execution_ts_utc=ts,
+                    local_order_id=f"P{parent}-MO", reason="flip_momentum_open", bar=bar_n, **_pending_kwargs(),
                     bid=bid, ask=ask, price=px_open, is_flip_open=True, local_parent_id=parent))
                 out["actions"].append("flip_open")
                 return out
@@ -175,13 +228,13 @@ class PortfolioCoordinator:
                 side_close = "sell" if st.position_side == "long" else "buy"
                 px_close = bid if side_close == "sell" else ask
                 self.pending.append(PendingAction(symbol=sym, action="flip_close", side=side_close, parent_id=parent,
-                    local_order_id=f"P{parent}-FC", reason="flip_close", bar=bar_n, execution_ts_utc=ts,
+                    local_order_id=f"P{parent}-FC", reason="flip_close", bar=bar_n, **_pending_kwargs(),
                     bid=bid, ask=ask, price=px_close, is_flip_close=True, local_parent_id=parent))
                 # open momentum in opposite direction (canonical action may carry side)
                 mom_side = act.get("side") or ("short" if st.position_side == "long" else "long")
                 side_open, px_open = _side_to_order(mom_side)
                 self.pending.append(PendingAction(symbol=sym, action="flip_open", side=side_open, parent_id=parent,
-                    local_order_id=f"P{parent}-MO", reason="flip_momentum_open", bar=bar_n, execution_ts_utc=ts,
+                    local_order_id=f"P{parent}-MO", reason="flip_momentum_open", bar=bar_n, **_pending_kwargs(),
                     bid=bid, ask=ask, price=px_open, is_flip_open=True, local_parent_id=parent))
                 # flip pending action cleared on confirmed execution
                 out["actions"].append("flip")
@@ -195,7 +248,7 @@ class PortfolioCoordinator:
                 parent = act.get("parent_id")
                 local = f"P{parent}-E"
                 pa = PendingAction(symbol=sym, action="entry", side=side, parent_id=parent,
-                    local_order_id=local, reason=act.get("reason","entry"), bar=bar_n, execution_ts_utc=ts,
+                    local_order_id=local, reason=act.get("reason","entry"), bar=bar_n, **_pending_kwargs(),
                     bid=bid, ask=ask, price=px, is_entry=True, local_parent_id=parent)
                 pa._signal_meta = {k: act.get(k) for k in ("signal_bar","signal_direction","signal_z","er_t","vol_t")}  # type: ignore[attr-defined]
                 self.pending.append(pa)
@@ -212,16 +265,53 @@ class PortfolioCoordinator:
         fx_quotes: symbol -> quote_to_usd_rate for execution (decision). USD symbols can be omitted.
         market_marks: symbol -> {bid,ask,quote_to_usd_rate,...} for valuation of other positions.
         fx_sources: symbol -> fx_source dict.
+
+        Quote availability is checked against the execution event timestamp ts_utc
+        before staging/confirming any order; rejected quotes preserve pending actions
+        and financial state. Risk-increasing allocations require complete causal
+        decision-time valuation of every existing position.
         """
         fx_quotes = fx_quotes or {}
         market_marks = market_marks or {}
         fx_sources = fx_sources or {}
+        try:
+            ets = self._normalize_ts_utc(ts_utc, "execution_ts_utc")
+        except Exception:
+            self._record_quote_incident("ALL", -1, "", "missing_execution_timestamp", {"ts_utc": ts_utc})
+            return []
+        event_iso = ets.isoformat()
+
         # deterministic order: liquidations/flip_close first, then flip_open, then entries; by symbol
         def key(a: PendingAction):
             rank = 0 if (a.is_exit or a.is_flip_close) else (1 if a.is_flip_open else 2)
             return (rank, a.symbol, a.local_order_id)
-        actions = sorted(self.pending, key=key)
-        self.pending = []
+
+        held: list[PendingAction] = []
+        actions: list[PendingAction] = []
+        for a in sorted(self.pending, key=key):
+            reason = None
+            qts_iso = a.quote_ts_utc
+            if a.event_ts_utc is not None:
+                try:
+                    if self._normalize_ts_utc(a.event_ts_utc, "event_ts_utc") != ets:
+                        reason = "quote_execution_timestamp_mismatch"
+                except Exception:
+                    reason = "malformed_execution_timestamp"
+            if reason is None and (a.quote_ts_utc is not None or a.event_ts_utc is not None):
+                reason, _, qts_iso = self._check_quote_causality(
+                    event_raw=event_iso, quote_raw=a.quote_ts_utc,
+                    bar={"bar": a.bar, "bid": a.bid, "ask": a.ask, "quote_ts_utc": a.quote_ts_utc})
+            if reason is not None:
+                self._record_quote_incident(a.symbol, a.bar if a.bar is not None else -1,
+                                            qts_iso or str(a.quote_ts_utc or ""), reason,
+                                            {"bar": a.bar, "bid": a.bid, "ask": a.ask,
+                                             "quote_ts_utc": a.quote_ts_utc, "event_ts_utc": a.event_ts_utc},
+                                            event_ts_utc=event_iso, quote_ts_utc=qts_iso)
+                held.append(a)
+            else:
+                actions.append(a)
+        # Preserve rejected-quote actions so a subsequent valid quote executes exactly once.
+        self.pending = held
 
         # common equity snapshot for fresh entries (before any entry this batch)
         # compute after exits/flip_closes but before entries: do in two phases
@@ -229,10 +319,10 @@ class PortfolioCoordinator:
         exits = [a for a in actions if a.is_exit or a.is_flip_close]
         opens = [a for a in actions if a.is_entry or a.is_flip_open]
 
-        # phase 1: exits/closes
+        # phase 1: exits/closes (risk-reducing; never blocked by unrelated missing marks)
         failed_flip_close: set[tuple[str, int | None]] = set()
         for a in exits:
-            res = self._execute_action(a, ts_utc=ts_utc, fx_quotes=fx_quotes, market_marks=market_marks, fx_sources=fx_sources, equity_snapshot=None)
+            res = self._execute_action(a, ts_utc=event_iso, fx_quotes=fx_quotes, market_marks=market_marks, fx_sources=fx_sources, equity_snapshot=None)
             results.append(res)
             if a.is_flip_close and res.get("status") not in ("ok", "duplicate"):
                 failed_flip_close.add((a.symbol, a.parent_id))
@@ -242,12 +332,23 @@ class PortfolioCoordinator:
                     # cannot safely guess side; leave as-is but block momentum open
                     pass
 
-        # refresh marks after exits for equity snapshot
-        equity_snapshot = self._equity_snapshot(ts_utc=ts_utc, market_marks=market_marks, fx_quotes=fx_quotes)
-        remaining_gross_capacity = max(0.0, 1.0 * equity_snapshot - self._gross_exposure_usd(market_marks=market_marks, fx_quotes=fx_quotes))
+        # refresh decision-time valuation after exits
+        val = self._valuation_state(ts_utc=event_iso, market_marks=market_marks, fx_quotes=fx_quotes, fx_sources=fx_sources)
+        equity_snapshot = val["equity_usd"]
+        remaining_gross_capacity = val["remaining_gross_capacity_usd"]
+        if not val["complete"]:
+            self._record_valuation_incident(event_iso, val)
+            for a in sorted(opens, key=lambda a: (0 if a.is_flip_open else 1, a.symbol, a.local_order_id)):
+                # incomplete valuation is retryable: preserve canonical pending_actions
+                results.append({"status": "rejected", "reason": "incomplete_valuation", "symbol": a.symbol,
+                                "action": a.action, "detail": val["reason"], "incomplete_symbols": val["incomplete_symbols"]})
+                self._record_incident(a, "incomplete_valuation",
+                                      expected={"complete_decision_valuation": True},
+                                      received={"reason": val["reason"], "incomplete_symbols": val["incomplete_symbols"]})
+            self.persist_strategy_states()
+            return results
 
-        # phase 2: opens (momentum then fresh? momentum uses sleeve; fresh uses snapshot)
-        # momentum opens first (they are flips), then entries
+        # phase 2: opens (momentum first, then fresh entries)
         opens_sorted = sorted(opens, key=lambda a: (0 if a.is_flip_open else 1, a.symbol, a.local_order_id))
         for a in opens_sorted:
             if a.is_flip_open and (a.symbol, a.parent_id) in failed_flip_close:
@@ -263,6 +364,7 @@ class PortfolioCoordinator:
                 if target_usd <= 1e-9:
                     results.append({"status": "rejected", "reason": "gross_exposure_cap", "symbol": a.symbol, "action": a.action})
                     self._record_incident(a, "gross_exposure_cap", expected={"target_usd": equity_snapshot/28.0}, received={"remaining_gross_capacity": remaining_gross_capacity})
+                    self._consume_canonical_open(a)
                     continue
                 a._target_usd = target_usd  # type: ignore[attr-defined]
             elif a.is_flip_open:
@@ -274,19 +376,21 @@ class PortfolioCoordinator:
                 sleeve_usd = orig + realized
                 if sleeve_usd <= 1e-9:
                     results.append({"status": "rejected", "reason": "nonpositive_sleeve", "symbol": a.symbol, "action": a.action})
+                    self._consume_canonical_open(a)
                     continue
                 if sleeve_usd > remaining_gross_capacity:
                     sleeve_usd = max(0.0, remaining_gross_capacity)
                 if sleeve_usd <= 1e-9:
                     results.append({"status": "rejected", "reason": "gross_exposure_cap", "symbol": a.symbol, "action": a.action})
+                    self._consume_canonical_open(a)
                     continue
                 a._target_usd = sleeve_usd  # type: ignore[attr-defined]
-            res = self._execute_action(a, ts_utc=ts_utc, fx_quotes=fx_quotes, market_marks=market_marks, fx_sources=fx_sources, equity_snapshot=equity_snapshot)
+            res = self._execute_action(a, ts_utc=event_iso, fx_quotes=fx_quotes, market_marks=market_marks, fx_sources=fx_sources, equity_snapshot=equity_snapshot)
             results.append(res)
             if res.get("status") == "ok":
                 # reduce remaining capacity by notional
                 px = float(a.price)
-                qty = abs(float(res.get("position_qty_after", 0.0))) if False else float(res.get("qty", 0.0))
+                qty = float(res.get("qty", 0.0))
                 mult = 100.0 if a.symbol.upper() == "XAUUSD" else 1.0
                 rate = self._fx_rate(a.symbol, fx_quotes)
                 remaining_gross_capacity = max(0.0, remaining_gross_capacity - qty * px * mult * rate)
@@ -330,7 +434,7 @@ class PortfolioCoordinator:
         fill_id = f"F|{order_id}|{a.bar}"
         event_id = f"E|{order_id}|{fill_id}"
         # build valuation marks including current symbol? not needed
-        marks = self._marks_for_valuation(execution_sym=sym, bid=a.bid, ask=a.ask, fx_quotes=fx_quotes, market_marks=market_marks, ts_utc=ts_utc)
+        marks = self._marks_for_valuation(execution_sym=sym, bid=a.bid, ask=a.ask, fx_quotes=fx_quotes, market_marks=market_marks, ts_utc=ts_utc, fx_sources=fx_sources)
 
         # Atomic financial+strategy persistence: apply strategy in memory speculatively,
         # persist strategy_states in the same DB transaction as the fill, rollback both on failure.
@@ -373,6 +477,30 @@ class PortfolioCoordinator:
                 inst.restore_state(st_snapshot[sname])
         # if apply_fill returned rejected with incident and manage_tx True, incident was already persisted.
         return {"status": res.get("status"), "symbol": sym, "action": a.action, "order_id": order_id, "detail": res}
+
+    def _consume_canonical_open(self, a: PendingAction) -> None:
+        """Consume a terminal-rejected canonical open so it cannot retry with a later price."""
+        inst = self.instruments.get(a.symbol)
+        if inst is None:
+            return
+        st = inst.st
+        if a.is_entry:
+            st.pending_actions = [x for x in st.pending_actions
+                                  if not (x.get('action') in ('entry', 'entry_after_exit')
+                                          and int(x.get('parent_id', -10**9)) == int(a.parent_id or -10**9)
+                                          and int(x.get('due_bar', -1)) <= int(a.bar if a.bar is not None else -1))]
+            # terminal cap rejection: release PENDING_ENTRY so later signals are not blocked forever
+            if st.state == "PENDING_ENTRY" and not any(x.get('action') in ('entry', 'entry_after_exit') for x in st.pending_actions):
+                st.state = "FLAT"
+        elif a.is_flip_open:
+            st.pending_actions = [x for x in st.pending_actions
+                                  if not (x.get('action') in ('flip', 'flip_open_pending')
+                                          and int(x.get('parent_id', -10**9)) == int(a.parent_id or -10**9))]
+            # flip_close already liquidated the reversal; a cap-blocked momentum leg leaves no position
+            if st.state == "PENDING_FLIP" and not any(x.get('action') in ('flip', 'flip_open_pending') for x in st.pending_actions):
+                st.state = "FLAT"
+                st.scheduled_exit_bar = None
+                st.remaining_holding_bars = None
 
     def _apply_strategy_state(self, a: PendingAction, *, qty: float, price: float, rate: float) -> None:
         inst = self.instruments.get(a.symbol)
@@ -480,52 +608,170 @@ class PortfolioCoordinator:
             return float(fx_quotes[symbol])
         raise ValueError(f"missing fx quote for {symbol}")
 
-    def _marks_for_valuation(self, *, execution_sym: str, bid: float | None, ask: float | None, fx_quotes: dict[str, float], market_marks: dict[str, dict[str, Any]], ts_utc: str) -> dict[str, dict[str, Any]]:
+    def _validate_position_mark(self, *, sym: str, pos, m: dict[str, Any], event_dt,
+                                fx_quotes: dict[str, float], fx_sources: dict[str, Any]) -> tuple[float | None, float | None, str | None, dict[str, Any] | None]:
+        """Independently validate a decision-time mark + conversion FX for an existing position.
+
+        Returns (rate, liquidation_mark_price, reason, fx_source). Never fabricates
+        missing bid/ask, entry prices, or FX=1.0 for non-USD instruments.
+        """
+        import math as _math
+        from .valuation import validate_fx_observation
+        bid_raw, ask_raw = m.get('bid'), m.get('ask')
+        if bid_raw is None or ask_raw is None:
+            return None, None, "missing_mark_bid_ask", None
+        try:
+            bid, ask = float(bid_raw), float(ask_raw)
+        except Exception:
+            return None, None, "invalid_mark_bid_ask", None
+        if not (_math.isfinite(bid) and _math.isfinite(ask)) or bid <= 0 or ask <= 0 or ask < bid:
+            return None, None, "invalid_mark_bid_ask", None
+        mark_ts = m.get('mark_ts') or m.get('instrument_obs_ts') or m.get('observation_ts')
+        mark_ts_norm = None
+        if mark_ts is not None:
+            try:
+                mdt = self._normalize_ts_utc(mark_ts, "mark_ts")
+                mark_ts_norm = mdt.isoformat()
+            except Exception:
+                return None, None, "malformed_mark_timestamp", None
+            if mdt > event_dt:
+                return None, None, "future_mark_timestamp", None
+            max_stale = getattr(self, "max_mark_staleness_sec", None)
+            if max_stale is not None and (event_dt - mdt).total_seconds() > float(max_stale):
+                return None, None, "stale_mark_timestamp", None
+        is_usd = sym.upper().endswith('USD')
+        if is_usd:
+            rate = m.get('quote_to_usd_rate', 1.0)
+            try:
+                rate = float(rate)
+            except Exception:
+                return None, None, "invalid_conversion_fx", None
+            if not _math.isfinite(rate) or rate <= 0 or abs(rate - 1.0) > 1e-9:
+                return None, None, "invalid_conversion_fx", None
+            fx_src = {"source_symbol": "USD", "source_price": 1.0, "direction": "identity",
+                      "source_date": event_dt.date().isoformat(), "source_ts": event_dt.isoformat()}
+        else:
+            rate = m.get('quote_to_usd_rate')
+            if rate is None:
+                rate = fx_quotes.get(sym)
+            src = m.get('fx_source') or {k: m.get(k) for k in
+                                         ('source_symbol', 'source_ts', 'fx_source_ts', 'observation_ts',
+                                          'source_date', 'source_price', 'direction')
+                                         if m.get(k) is not None}
+            if not src and sym in fx_sources:
+                src = fx_sources[sym]
+            if rate is None or not src:
+                return None, None, "missing_conversion_fx", None
+            try:
+                info = validate_fx_observation(symbol=sym, fx_source=src, quote_to_usd_rate=float(rate),
+                                               execution_ts_utc=event_dt.isoformat(),
+                                               environment=self.account.environment, mode='decision',
+                                               purpose='valuation')
+            except Exception:
+                return None, None, "invalid_or_future_fx_observation", None
+            if info.get("obs_dt"):
+                try:
+                    obs_dt = self._normalize_ts_utc(info["obs_dt"], "fx_observation_ts")
+                    max_stale = getattr(self, "max_mark_staleness_sec", None)
+                    if max_stale is not None and (event_dt - obs_dt).total_seconds() > float(max_stale):
+                        return None, None, "stale_fx_observation", None
+                except Exception:
+                    return None, None, "invalid_or_future_fx_observation", None
+            rate, fx_src = float(rate), dict(src)
+        mark = liquidation_mark(signed_qty=pos.quantity, bid=bid, ask=ask)
+        return rate, mark, None, fx_src
+
+    def _valuation_state(self, *, ts_utc: str, market_marks: dict[str, dict[str, Any]],
+                         fx_quotes: dict[str, float], fx_sources: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Decision-time equity/gross from reliable marks only; hard gate on incompleteness."""
+        try:
+            ets = self._normalize_ts_utc(ts_utc, "execution_ts_utc")
+        except Exception:
+            return {"complete": False, "reason": "missing_execution_timestamp", "incomplete_symbols": [],
+                    "equity_usd": float(self.account.cash_usd), "gross_exposure_usd": 0.0,
+                    "remaining_gross_capacity_usd": 0.0, "unrealized_usd": 0.0}
+        fx_sources = fx_sources or {}
+        unreal, gross = 0.0, 0.0
+        incomplete: list[dict[str, Any]] = []
+        first_reason = None
+        for sym, pos in self.account.positions.items():
+            if abs(pos.quantity) == 0:
+                continue
+            rate, mark, reason, _ = self._validate_position_mark(
+                sym=sym, pos=pos, m=market_marks.get(sym) or {}, event_dt=ets,
+                fx_quotes=fx_quotes, fx_sources=fx_sources)
+            if reason is not None:
+                incomplete.append({"symbol": sym, "reason": reason})
+                if first_reason is None:
+                    first_reason = reason
+                continue  # never fabricate a valuation input
+            unreal += mark_position_usd(signed_qty=pos.quantity, avg_entry_price=pos.avg_entry_price,
+                                        mark_price=mark, multiplier=pos.multiplier, quote_to_usd_rate=rate)
+            gross += abs(pos.quantity) * mark * float(pos.multiplier) * rate
+        equity = float(self.account.cash_usd + unreal)
+        complete = len(incomplete) == 0
+        return {
+            "complete": complete,
+            "reason": first_reason,
+            "incomplete_symbols": incomplete,
+            "equity_usd": equity,
+            "gross_exposure_usd": gross,
+            "remaining_gross_capacity_usd": max(0.0, 1.0 * equity - gross) if complete else 0.0,
+            "unrealized_usd": unreal,
+        }
+
+    def _equity_snapshot(self, *, ts_utc: str, market_marks: dict[str, dict[str, Any]],
+                         fx_quotes: dict[str, float], fx_sources: dict[str, Any] | None = None) -> float:
+        val = self._valuation_state(ts_utc=ts_utc, market_marks=market_marks, fx_quotes=fx_quotes, fx_sources=fx_sources)
+        if not val["complete"]:
+            raise ValueError(f"incomplete decision-time valuation: {val['incomplete_symbols']}")
+        return val["equity_usd"]
+
+    def _gross_exposure_usd(self, *, market_marks: dict[str, dict[str, Any]],
+                            fx_quotes: dict[str, float], fx_sources: dict[str, Any] | None = None) -> float:
+        try:
+            ets = self._normalize_ts_utc(market_marks.get("_event_ts_utc") or "2000-01-01T00:00:00Z", "execution_ts_utc")
+        except Exception:
+            ets = self._normalize_ts_utc("2000-01-01T00:00:00Z", "execution_ts_utc")
+        val = self._valuation_state(ts_utc=ets.isoformat(), market_marks=market_marks,
+                                    fx_quotes=fx_quotes, fx_sources=fx_sources)
+        if not val["complete"]:
+            raise ValueError(f"incomplete decision-time valuation: {val['incomplete_symbols']}")
+        return val["gross_exposure_usd"]
+
+    def _record_valuation_incident(self, event_iso: str, val: dict[str, Any]) -> None:
+        from .database import record_incident
+        record_incident(self.account.conn, account_run_id=self.account.account_run_id,
+                        event_identity=f"coord_val|{event_iso}|{val['reason']}",
+                        symbol=None, order_id=None, fill_id=None,
+                        category="incomplete_decision_valuation",
+                        expected={"complete_decision_valuation": True, "max_gross_leverage": 1.0},
+                        received={"reason": val["reason"], "incomplete_symbols": val["incomplete_symbols"]},
+                        resolution_status="blocked_new_allocation", dedupe=True)
+
+    def _marks_for_valuation(self, *, execution_sym: str, bid: float | None, ask: float | None,
+                             fx_quotes: dict[str, float], market_marks: dict[str, dict[str, Any]],
+                             ts_utc: str, fx_sources: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
         marks: dict[str, dict[str, Any]] = {}
+        try:
+            ets = self._normalize_ts_utc(ts_utc, "execution_ts_utc")
+        except Exception:
+            return marks
         for sym, pos in self.account.positions.items():
             if abs(pos.quantity) == 0 or sym == execution_sym:
                 continue
             m = dict(market_marks.get(sym) or {})
-            if 'quote_to_usd_rate' not in m and sym in fx_quotes:
-                m['quote_to_usd_rate'] = fx_quotes[sym]
-            # do not fabricate FX timestamps; require caller to provide valid observation
-            if 'bid' not in m or 'ask' not in m:
-                # cannot value
+            rate, _, reason, fx_src = self._validate_position_mark(
+                sym=sym, pos=pos, m=m, event_dt=ets, fx_quotes=fx_quotes, fx_sources=fx_sources or {})
+            if reason is not None:
+                # Cannot value reliably: do not pass fabricated marks to accounting.
                 continue
-            marks[sym] = m
+            mark = dict(m)
+            mark["quote_to_usd_rate"] = rate
+            if fx_src is not None:
+                mark["fx_source"] = fx_src
+            marks[sym] = mark
         return marks
-
-    def _equity_snapshot(self, *, ts_utc: str, market_marks: dict[str, dict[str, Any]], fx_quotes: dict[str, float]) -> float:
-        unreal = 0.0
-        for sym, pos in self.account.positions.items():
-            if abs(pos.quantity) == 0:
-                continue
-            m = market_marks.get(sym) or {}
-            bid = m.get('bid'); ask = m.get('ask')
-            if bid is None or ask is None:
-                continue
-            mark = liquidation_mark(signed_qty=pos.quantity, bid=float(bid), ask=float(ask))
-            rate = self._fx_rate(sym, fx_quotes) if (sym in fx_quotes or sym.upper().endswith('USD')) else m.get('quote_to_usd_rate')
-            if rate is None:
-                continue
-            unreal += mark_position_usd(signed_qty=pos.quantity, avg_entry_price=pos.avg_entry_price, mark_price=mark, multiplier=pos.multiplier, quote_to_usd_rate=float(rate))
-        return float(self.account.cash_usd + unreal)
-
-    def _gross_exposure_usd(self, *, market_marks: dict[str, dict[str, Any]], fx_quotes: dict[str, float]) -> float:
-        gross = 0.0
-        for sym, pos in self.account.positions.items():
-            if abs(pos.quantity) == 0:
-                continue
-            m = market_marks.get(sym) or {}
-            bid = m.get('bid'); ask = m.get('ask')
-            px = None
-            if bid is not None and ask is not None:
-                px = liquidation_mark(signed_qty=pos.quantity, bid=float(bid), ask=float(ask))
-            else:
-                px = pos.avg_entry_price
-            rate = self._fx_rate(sym, fx_quotes) if (sym in fx_quotes or sym.upper().endswith('USD')) else m.get('quote_to_usd_rate', 1.0)
-            gross += abs(pos.quantity) * float(px) * float(pos.multiplier) * float(rate)
-        return gross
 
     def record_daily_valuation(self, *, date: str, marks: dict[str, dict[str, Any]], ts_utc: str | None = None) -> dict[str, Any]:
         return self.account.record_daily_valuation(date=date, marks=marks, ts_utc=ts_utc)
@@ -579,12 +825,16 @@ class PortfolioCoordinator:
                         symbol=a.symbol, order_id=account_order_id(a.symbol, a.local_order_id), fill_id=None,
                         category=category, expected=expected, received=received, resolution_status="rejected", dedupe=True)
 
-    def _record_quote_incident(self, symbol: str, bar_n: int, ts: str, reason: str, bar: dict[str, Any]) -> None:
-        from .database import record_incident, utc_now
+    def _record_quote_incident(self, symbol: str, bar_n: int, ts: str, reason: str, bar: dict[str, Any],
+                               *, event_ts_utc: str | None = None, quote_ts_utc: str | None = None) -> None:
+        from .database import record_incident
         record_incident(self.account.conn, account_run_id=self.account.account_run_id,
-                        event_identity=f"coord_quote|{symbol}|{bar_n}|{reason}|{ts}",
+                        event_identity=f"coord_quote|{symbol}|{bar_n}|{reason}|{quote_ts_utc or ts}|{event_ts_utc or ''}",
                         symbol=symbol, order_id=None, fill_id=None,
                         category=reason,
-                        expected={"bid": "finite>0", "ask": "finite>0", "ask_ge_bid": True},
-                        received={"bar": bar_n, "ts_utc": ts, "bid": bar.get("bid"), "ask": bar.get("ask"), "open": bar.get("open")},
+                        expected={"bid": "finite>0", "ask": "finite>0", "ask_ge_bid": True,
+                                  "quote_ts_le_event_ts": True},
+                        received={"bar": bar_n, "ts_utc": ts, "event_ts_utc": event_ts_utc,
+                                  "quote_ts_utc": quote_ts_utc, "bid": bar.get("bid"), "ask": bar.get("ask"),
+                                  "open": bar.get("open")},
                         resolution_status="rejected", dedupe=True)

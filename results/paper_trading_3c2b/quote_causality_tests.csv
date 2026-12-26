@@ -1,0 +1,8 @@
+case,expected,quote_ts_utc,event_ts_utc,fills_after_first,incident_categories,status
+quote_day_after_exec,reject,2021-09-04T00:00:00Z,2021-09-03T00:00:00Z,0,future_quote_timestamp,PASS
+quote_1s_ahead,reject,2021-09-03T00:00:01Z,2021-09-03T00:00:00Z,0,future_quote_timestamp,PASS
+missing_quote_ts,reject,None,2021-09-03T00:00:00Z,0,missing_quote_timestamp,PASS
+malformed_quote_ts,reject,not-a-timestamp,2021-09-03T00:00:00Z,0,malformed_quote_timestamp,PASS
+tz_equivalent_quote,accept,2021-09-03T02:00:00+02:00,2021-09-03T00:00:00Z,1,,PASS
+identical_quote_ts,accept,2021-09-03T00:00:00Z,2021-09-03T00:00:00Z,1,,PASS
+stale_quote_61s,reject_stale,2021-09-02T23:58:59Z,2021-09-03T00:00:00Z,0,stale_quote,PASS

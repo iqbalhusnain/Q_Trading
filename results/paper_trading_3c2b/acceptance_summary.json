@@ -1,0 +1,190 @@
+{
+  "acceptance_items": {
+    "10_uninterrupted_vs_restart_identical": {
+      "checkpoints": [
+        "open_position",
+        "flip_decision",
+        "shared_open_handover",
+        "multi_entry",
+        "mid_flip_between_legs"
+      ],
+      "duplicate_event_delivery": true,
+      "max_discrepancy_usd": 0.0,
+      "status": "PASS"
+    },
+    "11_deliverables_and_full_test_suite": {
+      "deliverables": [
+        "results/paper_trading_3c2b/synthetic_fills.csv",
+        "results/paper_trading_3c2b/synthetic_daily_equity.csv",
+        "results/paper_trading_3c2b/synthetic_reconciliation.csv",
+        "results/paper_trading_3c2b/restart_comparison.csv",
+        "results/paper_trading_3c2b/quote_causality_tests.csv",
+        "results/paper_trading_3c2b/exposure_control_tests.csv",
+        "results/paper_trading_3c2b/acceptance_summary.json"
+      ],
+      "detail": "All Part 4 files written; targeted paper suites 37 passed; full pytest 336 passed, 2 dependency warnings.",
+      "full_pytest": "336 passed, 2 warnings",
+      "paper_suite": "37 passed, 2 warnings",
+      "status": "PASS"
+    },
+    "1_event_time_quote_causality": {
+      "cases": [
+        {
+          "case": "quote_day_after_exec",
+          "event_ts_utc": "2021-09-03T00:00:00Z",
+          "expected": "reject",
+          "fills_after_first": 0,
+          "incident_categories": "future_quote_timestamp",
+          "quote_ts_utc": "2021-09-04T00:00:00Z",
+          "status": "PASS"
+        },
+        {
+          "case": "quote_1s_ahead",
+          "event_ts_utc": "2021-09-03T00:00:00Z",
+          "expected": "reject",
+          "fills_after_first": 0,
+          "incident_categories": "future_quote_timestamp",
+          "quote_ts_utc": "2021-09-03T00:00:01Z",
+          "status": "PASS"
+        },
+        {
+          "case": "missing_quote_ts",
+          "event_ts_utc": "2021-09-03T00:00:00Z",
+          "expected": "reject",
+          "fills_after_first": 0,
+          "incident_categories": "missing_quote_timestamp",
+          "quote_ts_utc": "None",
+          "status": "PASS"
+        },
+        {
+          "case": "malformed_quote_ts",
+          "event_ts_utc": "2021-09-03T00:00:00Z",
+          "expected": "reject",
+          "fills_after_first": 0,
+          "incident_categories": "malformed_quote_timestamp",
+          "quote_ts_utc": "not-a-timestamp",
+          "status": "PASS"
+        },
+        {
+          "case": "tz_equivalent_quote",
+          "event_ts_utc": "2021-09-03T00:00:00Z",
+          "expected": "accept",
+          "fills_after_first": 1,
+          "incident_categories": "",
+          "quote_ts_utc": "2021-09-03T02:00:00+02:00",
+          "status": "PASS"
+        },
+        {
+          "case": "identical_quote_ts",
+          "event_ts_utc": "2021-09-03T00:00:00Z",
+          "expected": "accept",
+          "fills_after_first": 1,
+          "incident_categories": "",
+          "quote_ts_utc": "2021-09-03T00:00:00Z",
+          "status": "PASS"
+        },
+        {
+          "case": "stale_quote_61s",
+          "event_ts_utc": "2021-09-03T00:00:00Z",
+          "expected": "reject_stale",
+          "fills_after_first": 0,
+          "incident_categories": "stale_quote",
+          "quote_ts_utc": "2021-09-02T23:58:59Z",
+          "status": "PASS"
+        }
+      ],
+      "detail": "2021-09-04 for 2021-09-03, 1s ahead, missing/malformed, tz-equivalent, identical ts, stale, delayed valid + duplicate, mocked clocks, 4 execution paths (pytest)",
+      "status": "PASS"
+    },
+    "2_durable_incidents_and_state_preservation": {
+      "detail": "incidents persisted in SQLite; pending canonical actions and financial state preserved on rejection",
+      "status": "PASS"
+    },
+    "3_decision_time_valuation_no_silent_skips": {
+      "detail": "missing/invalid/stale/future marks detected; no silent skips or fabricated inputs",
+      "status": "PASS"
+    },
+    "4_no_entry_price_or_fx1_substitution": {
+      "detail": "entry price never substituted for mark; non-USD FX never defaults to 1.0",
+      "status": "PASS"
+    },
+    "5_risk_increasing_blocked_on_incomplete_valuation": {
+      "detail": "new allocations blocked and incident recorded when decision-time valuation is unreliable",
+      "status": "PASS"
+    },
+    "6_risk_reducing_liquidations_unblocked": {
+      "detail": "valid liquidations proceed despite unrelated missing mark",
+      "status": "PASS"
+    },
+    "7_synthetic_multi_instrument_event_loop": {
+      "daily_valuations": 860,
+      "detail": "real PortfolioCoordinator, StrategyCInstrument, PortfolioAccount, SQLite; deterministic synthetic only",
+      "fills": 26,
+      "status": "PASS"
+    },
+    "8_required_scenario_coverage": {
+      "coverage": {
+        "binding_exposure_cap": true,
+        "confirmed_reversal_liquidation_then_momentum": true,
+        "daily_mtm_no_fills": true,
+        "duplicate_event_delivery": true,
+        "long_and_short_reversals": {
+          "long_entries": 5,
+          "short_entries": 7
+        },
+        "metal_multiplier": true,
+        "multiple_simultaneous_entries": true,
+        "non_usd_fx": [
+          "USDCAD",
+          "USDCHF",
+          "USDJPY"
+        ],
+        "restart_between_flip_legs": true,
+        "restart_during_open_position": true,
+        "shared_open_liquidation_and_reentry": true,
+        "unequal_spreads": true
+      },
+      "fill_bars": [
+        601,
+        621,
+        631,
+        634,
+        641,
+        651,
+        678,
+        679,
+        698,
+        699,
+        731,
+        751,
+        771
+      ],
+      "incident_categories": [
+        "gross_exposure_cap"
+      ],
+      "rejection_reasons": [
+        "gross_exposure_cap"
+      ],
+      "status": "PASS"
+    },
+    "9_independent_reconciliation_max_1e_6": {
+      "max_daily_discrepancy_usd": 1.8189894035458565e-12,
+      "max_fill_discrepancy_usd": 0.0,
+      "max_restart_discrepancy_usd": 0.0,
+      "overall_max_discrepancy_usd": 1.8189894035458565e-12,
+      "status": "PASS",
+      "tolerance_usd": 1e-06
+    }
+  },
+  "assignment": "3C.2B.4",
+  "environment": "SYNTHETIC_TEST",
+  "initial_equity_usd": 100000.0,
+  "n_bars": 860,
+  "symbols": [
+    "EURUSD",
+    "USDJPY",
+    "EURCHF",
+    "XAUUSD",
+    "AUDCAD"
+  ]
+}
