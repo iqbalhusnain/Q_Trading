@@ -34,8 +34,8 @@ def test_multiple_instruments_share_one_account_common_snapshot(tmp_path):
         'USDJPY': {'source_symbol':'USDJPY','source_ts':'2019-12-31T00:00:00Z','source_price':110.0,'direction':'inverse'},
     }
     marks = {
-        'EURUSD': {'bid':1.0999,'ask':1.1000,'quote_to_usd_rate':1.0},
-        'USDJPY': {'bid':110.00,'ask':110.10,'quote_to_usd_rate':1/110.0},
+        'EURUSD': {'mark_ts': ts, 'bid':1.0999,'ask':1.1000,'quote_to_usd_rate':1.0},
+        'USDJPY': {'mark_ts': ts, 'bid':110.00,'ask':110.10,'quote_to_usd_rate':1/110.0},
     }
     res = coord.process_pending(ts_utc=ts, fx_quotes=fx_quotes, market_marks=marks, fx_sources=fx_sources)
     assert len([r for r in res if r['status']=='ok']) == 2
@@ -75,10 +75,10 @@ def test_deterministic_input_order_independence(tmp_path):
             'USDJPY':{'source_symbol':'USDJPY','source_ts':'2019-12-31T00:00:00Z','source_price':110.0,'direction':'inverse'},
             'AUDCAD':{'source_symbol':'USDCAD','source_ts':'2019-12-31T00:00:00Z','source_price':1.3333333333333333,'direction':'inverse'},
         }
-        marks={s:{'bid':1.0,'ask':1.0,'quote_to_usd_rate':fx_quotes.get(s,1.0)} for s in ['EURUSD','USDJPY','AUDCAD']}
-        marks['EURUSD']={'bid':1.0999,'ask':1.1000,'quote_to_usd_rate':1.0}
-        marks['USDJPY']={'bid':110.0,'ask':110.1,'quote_to_usd_rate':1/110.0}
-        marks['AUDCAD']={'bid':0.9000,'ask':0.9002,'quote_to_usd_rate':0.75}
+        marks={s:{'mark_ts': ts, 'bid':1.0,'ask':1.0,'quote_to_usd_rate':fx_quotes.get(s,1.0)} for s in ['EURUSD','USDJPY','AUDCAD']}
+        marks['EURUSD']={'mark_ts': ts, 'bid':1.0999,'ask':1.1000,'quote_to_usd_rate':1.0}
+        marks['USDJPY']={'mark_ts': ts, 'bid':110.0,'ask':110.1,'quote_to_usd_rate':1/110.0}
+        marks['AUDCAD']={'mark_ts': ts, 'bid':0.9000,'ask':0.9002,'quote_to_usd_rate':0.75}
         coord.process_pending(ts_utc=ts, fx_quotes=fx_quotes, market_marks=marks, fx_sources=fx_sources)
         snap = {s:(acct.positions[s].quantity, acct.positions[s].avg_entry_price) for s in acct.positions}
         acct.close()
@@ -102,7 +102,7 @@ def test_gross_exposure_cap_binding(tmp_path):
         coord.pending.append(PendingAction(symbol=sym, action='entry', side='buy', parent_id=i, local_order_id=f'P{i}-E', bar=1, execution_ts_utc=ts,
             bid=1.0, ask=1.0, price=1.0, is_entry=True, local_parent_id=i))
     fx_sources = {s: {'source_symbol': 'USD', 'source_date': '2020-01-01', 'source_price': 1.0, 'direction': 'identity', 'source_ts': ts} for s in symbols}
-    marks = {s: {'bid': 1.0, 'ask': 1.0, 'quote_to_usd_rate': 1.0, 'quote_to_usd_source_date': '2020-01-01', 'quote_to_usd_source_ts': ts} for s in symbols}
+    marks = {s: {'mark_ts': ts, 'bid': 1.0, 'ask': 1.0, 'quote_to_usd_rate': 1.0, 'quote_to_usd_source_date': '2020-01-01', 'quote_to_usd_source_ts': ts} for s in symbols}
     res = coord.process_pending(ts_utc=ts, fx_quotes={}, market_marks=marks, fx_sources=fx_sources)
 
     accepted = [r for r in res if r.get('status') == 'ok']
@@ -145,7 +145,7 @@ def test_gross_exposure_cap_binding(tmp_path):
     coord2.pending.append(PendingAction(symbol='CCCUSD', action='entry', side='buy', parent_id=2, local_order_id='P2-E', bar=1, execution_ts_utc=ts,
         bid=1.0, ask=1.0, price=1.0, is_entry=True, local_parent_id=2))
     fx_sources2 = {s: {'source_symbol': 'USD', 'source_date': '2020-01-01', 'source_price': 1.0, 'direction': 'identity', 'source_ts': ts} for s in ['AAAUSD','BBBUSD','CCCUSD']}
-    marks2 = {s: {'bid': 1.0, 'ask': 1.0, 'quote_to_usd_rate': 1.0, 'quote_to_usd_source_date': '2020-01-01', 'quote_to_usd_source_ts': ts} for s in ['AAAUSD','BBBUSD','CCCUSD']}
+    marks2 = {s: {'mark_ts': ts, 'bid': 1.0, 'ask': 1.0, 'quote_to_usd_rate': 1.0, 'quote_to_usd_source_date': '2020-01-01', 'quote_to_usd_source_ts': ts} for s in ['AAAUSD','BBBUSD','CCCUSD']}
     res2 = coord2.process_pending(ts_utc=ts, fx_quotes={}, market_marks=marks2, fx_sources=fx_sources2)
     accepted2 = [r for r in res2 if r.get('status') == 'ok']
     rejected2 = [r for r in res2 if r.get('status') == 'rejected']
@@ -165,7 +165,7 @@ def test_restart_consistency(tmp_path):
     coord.pending.append(PendingAction(symbol='EURUSD', action='entry', side='buy', parent_id=1, local_order_id='P1-E', bar=1, execution_ts_utc=ts,
         bid=1.0999, ask=1.1000, price=1.1000, is_entry=True, local_parent_id=1))
     fx_sources={'EURUSD':{'source_symbol':'USD','source_date':'2020-01-01','source_price':1.0,'direction':'identity','source_ts':ts}}
-    marks={'EURUSD':{'bid':1.0999,'ask':1.1000,'quote_to_usd_rate':1.0}}
+    marks={'EURUSD':{'mark_ts': ts, 'bid':1.0999,'ask':1.1000,'quote_to_usd_rate':1.0}}
     coord.process_pending(ts_utc=ts, fx_quotes={}, market_marks=marks, fx_sources=fx_sources)
     acct.close()
     acct2 = PortfolioAccount.open(p, account_run_id='run1')

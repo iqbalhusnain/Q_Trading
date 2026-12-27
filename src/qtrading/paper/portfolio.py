@@ -263,7 +263,7 @@ class PortfolioCoordinator:
         """Execute all pending actions in deterministic order.
 
         fx_quotes: symbol -> quote_to_usd_rate for execution (decision). USD symbols can be omitted.
-        market_marks: symbol -> {bid,ask,quote_to_usd_rate,...} for valuation of other positions.
+        market_marks: symbol -> {bid,ask,mark_ts,quote_to_usd_rate,...} for valuation of other positions.
         fx_sources: symbol -> fx_source dict.
 
         Quote availability is checked against the execution event timestamp ts_utc
@@ -626,19 +626,19 @@ class PortfolioCoordinator:
             return None, None, "invalid_mark_bid_ask", None
         if not (_math.isfinite(bid) and _math.isfinite(ask)) or bid <= 0 or ask <= 0 or ask < bid:
             return None, None, "invalid_mark_bid_ask", None
-        mark_ts = m.get('mark_ts') or m.get('instrument_obs_ts') or m.get('observation_ts')
-        mark_ts_norm = None
-        if mark_ts is not None:
-            try:
-                mdt = self._normalize_ts_utc(mark_ts, "mark_ts")
-                mark_ts_norm = mdt.isoformat()
-            except Exception:
-                return None, None, "malformed_mark_timestamp", None
-            if mdt > event_dt:
-                return None, None, "future_mark_timestamp", None
-            max_stale = getattr(self, "max_mark_staleness_sec", None)
-            if max_stale is not None and (event_dt - mdt).total_seconds() > float(max_stale):
-                return None, None, "stale_mark_timestamp", None
+        mark_ts = next((m[k] for k in ("mark_ts", "instrument_obs_ts", "observation_ts")
+                        if m.get(k) is not None and str(m[k]).strip()), None)
+        if mark_ts is None:
+            return None, None, "missing_mark_timestamp", None
+        try:
+            mdt = self._normalize_ts_utc(mark_ts, "mark_ts")
+        except ValueError:
+            return None, None, "malformed_mark_timestamp", None
+        if mdt > event_dt:
+            return None, None, "future_mark_timestamp", None
+        max_stale = self.max_mark_staleness_sec
+        if max_stale is not None and (event_dt - mdt).total_seconds() > float(max_stale):
+            return None, None, "stale_mark_timestamp", None
         is_usd = sym.upper().endswith('USD')
         if is_usd:
             rate = m.get('quote_to_usd_rate', 1.0)

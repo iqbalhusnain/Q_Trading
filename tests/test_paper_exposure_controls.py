@@ -23,7 +23,7 @@ EURUSD_FX = {"source_symbol": "EURUSD", "source_date": "2021-09-02",
              "source_price": 1.1000, "direction": "inverse"}
 USDJPY_FX = {"source_symbol": "USDJPY", "source_date": "2021-09-02",
              "source_price": 110.0, "direction": "inverse"}
-JPY_MARK = {"bid": 110.0, "ask": 110.1, "quote_to_usd_rate": 1.0 / 110.0,
+JPY_MARK = {"mark_ts": TS, "bid": 110.0, "ask": 110.1, "quote_to_usd_rate": 1.0 / 110.0,
             "fx_source": USDJPY_FX}
 EURUSD_MARK = {"bid": 1.1000, "ask": 1.1002, "quote_to_usd_rate": 1.0,
                "fx_source": {"source_symbol": "EURUSD", "source_date": "2021-09-02",
@@ -81,6 +81,7 @@ def _fills(acct):
 
 @pytest.mark.parametrize("bad_mark,reason", [
     (None, "missing_mark_bid_ask"),
+    (EURUSD_MARK, "missing_mark_timestamp"),
     ({"bid": "abc", "ask": 1.2002}, "invalid_mark_bid_ask"),
     ({"bid": 1.2000, "ask": 1.1000}, "invalid_mark_bid_ask"),  # crossed
     ({"bid": float("nan"), "ask": 1.2002}, "invalid_mark_bid_ask"),
@@ -98,7 +99,7 @@ def test_invalid_or_missing_existing_mark_blocks_new_allocation(tmp_path, bad_ma
     res = coord.process_pending(ts_utc=TS, fx_quotes={"USDJPY": 1.0 / 110.0},
                                 market_marks=marks, fx_sources={"USDJPY": USDJPY_FX})
     assert len(_fills(acct)) == 1
-    assert any(r.get("reason") == "incomplete_valuation" for r in res)
+    assert any(r.get("reason") == "incomplete_valuation" and r["detail"] == reason for r in res)
     inc = _incidents(acct)
     assert any(i["category"] == "incomplete_decision_valuation" and i["resolution_status"] == "blocked_new_allocation" for i in inc)
     # durable: survives restart
@@ -139,8 +140,8 @@ def test_missing_or_invalid_non_usd_fx_never_defaults_to_one(tmp_path, mark, rea
           bid=110.0, ask=110.1, rate=1.0 / 110.0, fx_source=USDJPY_FX)
     _pending(coord, symbol="EURUSD", side="buy", bid=1.2000, ask=1.2002, price=1.2002)
     res = coord.process_pending(ts_utc=TS, fx_quotes={},
-                                market_marks={"USDJPY": mark,
-                                              "EURUSD": {"bid": 1.2000, "ask": 1.2002, "quote_to_usd_rate": 1.0}},
+                                market_marks={"USDJPY": dict(mark, mark_ts=TS),
+                                              "EURUSD": {"bid": 1.2000, "ask": 1.2002, "quote_to_usd_rate": 1.0, "mark_ts": TS}},
                                 fx_sources={})
     assert len(_fills(acct)) == 1
     assert any(r.get("reason") == "incomplete_valuation" for r in res)
@@ -155,7 +156,7 @@ def test_unrealized_loss_reduces_capacity_and_profit_increases_it_with_complete_
     _, acct, coord = _mk(tmp_path, "loss.db")
     _seed(acct)
     _pending(coord)
-    marks = {"EURUSD": {"bid": 1.2000, "ask": 1.2002, "quote_to_usd_rate": 1.0},
+    marks = {"EURUSD": {"bid": 1.2000, "ask": 1.2002, "quote_to_usd_rate": 1.0, "mark_ts": TS},
              "USDJPY": JPY_MARK}
     expected_loss_equity = 100000.0 + (1.1000 - 1.2002) * 50000.0
     res = coord.process_pending(ts_utc=TS, fx_quotes={"USDJPY": 1.0 / 110.0},
@@ -169,7 +170,7 @@ def test_unrealized_loss_reduces_capacity_and_profit_increases_it_with_complete_
     _, acct2, coord2 = _mk(tmp_path, "profit.db")
     _seed(acct2)
     _pending(coord2)
-    marks2 = {"EURUSD": {"bid": 1.0000, "ask": 1.0002, "quote_to_usd_rate": 1.0},
+    marks2 = {"EURUSD": {"bid": 1.0000, "ask": 1.0002, "quote_to_usd_rate": 1.0, "mark_ts": TS},
               "USDJPY": JPY_MARK}
     expected_profit_equity = 100000.0 + (1.1000 - 1.0002) * 50000.0
     res2 = coord2.process_pending(ts_utc=TS, fx_quotes={"USDJPY": 1.0 / 110.0},
@@ -193,7 +194,7 @@ def test_binding_1x_gross_cap_and_partial_capacity(tmp_path):
     expected_capacity = max(0.0, expected_equity - expected_gross)
     assert 0 < expected_capacity < expected_equity / 28.0
     a = _pending(coord, symbol="USDJPY", side="buy")
-    marks = {"EURUSD": {"bid": 1.1000, "ask": 1.1002, "quote_to_usd_rate": 1.0},
+    marks = {"EURUSD": {"bid": 1.1000, "ask": 1.1002, "quote_to_usd_rate": 1.0, "mark_ts": TS},
              "USDJPY": JPY_MARK}
     res = coord.process_pending(ts_utc=TS, fx_quotes={"USDJPY": 1.0 / 110.0},
                                 market_marks=marks, fx_sources={"USDJPY": USDJPY_FX})
@@ -214,6 +215,7 @@ def test_binding_1x_gross_cap_and_partial_capacity(tmp_path):
 
 
 @pytest.mark.parametrize("bad_mark", [
+    {k: v for k, v in JPY_MARK.items() if k != "mark_ts"},
     {},  # unrelated position mark is missing
     {"bid": 1.2000, "ask": 1.2002, "mark_ts": "2021-09-04T00:00:00Z"},  # future unrelated mark
 ])
@@ -225,7 +227,7 @@ def test_risk_reducing_liquidation_not_blocked_by_unrelated_missing_mark(tmp_pat
           valuation_marks={"EURUSD": EURUSD_MARK})
     # exit EURUSD short (buy to close) while USDJPY mark is missing/invalid
     _pending(coord, symbol="EURUSD", side="buy", bid=1.1000, ask=1.1002, price=1.1002, action="exit")
-    marks = {"EURUSD": {"bid": 1.1000, "ask": 1.1002, "quote_to_usd_rate": 1.0},
+    marks = {"EURUSD": {"bid": 1.1000, "ask": 1.1002, "quote_to_usd_rate": 1.0, "mark_ts": TS},
              "USDJPY": bad_mark}
     res = coord.process_pending(ts_utc=TS, fx_quotes={}, market_marks=marks, fx_sources={})
     assert res[0]["status"] == "ok", res
@@ -240,7 +242,7 @@ def test_simultaneous_exits_then_entries_use_post_exit_valuation(tmp_path):
     _seed(acct, symbol="EURUSD", side="sell", qty=50_000.0)  # short @ 1.1000
     _pending(coord, symbol="EURUSD", side="buy", bid=1.1000, ask=1.1002, price=1.1002, action="exit")
     _pending(coord, symbol="USDJPY", side="buy", bid=110.0, ask=110.1, price=110.1, parent_id=2)
-    marks = {"EURUSD": {"bid": 1.1000, "ask": 1.1002, "quote_to_usd_rate": 1.0},
+    marks = {"EURUSD": {"bid": 1.1000, "ask": 1.1002, "quote_to_usd_rate": 1.0, "mark_ts": TS},
              "USDJPY": JPY_MARK}
     res = coord.process_pending(ts_utc=TS, fx_quotes={"USDJPY": 1.0 / 110.0},
                                 market_marks=marks, fx_sources={"USDJPY": USDJPY_FX})
@@ -263,10 +265,57 @@ def test_helpers_never_fabricate_marks_or_fx(tmp_path):
           bid=110.0, ask=110.1, rate=1.0 / 110.0, fx_source=USDJPY_FX, parent_id=2, bar=1,
           valuation_marks={"EURUSD": EURUSD_MARK})
     with pytest.raises(ValueError):
-        coord._equity_snapshot(ts_utc=TS, market_marks={"EURUSD": {"bid": 1.2, "ask": 1.2002, "quote_to_usd_rate": 1.0}},
+        coord._equity_snapshot(ts_utc=TS, market_marks={"EURUSD": {"bid": 1.2, "ask": 1.2002, "quote_to_usd_rate": 1.0, "mark_ts": TS}},
                                fx_quotes={"USDJPY": 1.0 / 110.0})
     with pytest.raises(ValueError):
-        coord._gross_exposure_usd(market_marks={"EURUSD": {"bid": 1.2, "ask": 1.2002, "quote_to_usd_rate": 1.0},
+        coord._gross_exposure_usd(market_marks={"EURUSD": {"bid": 1.2, "ask": 1.2002, "quote_to_usd_rate": 1.0, "mark_ts": TS},
                                                "_event_ts_utc": TS},
                                   fx_quotes={"USDJPY": 1.0 / 110.0})
     acct.close()
+
+
+@pytest.mark.parametrize("limit,missing,key", [
+    (60, {}, "mark_ts"),
+    (None, {"mark_ts": None}, "instrument_obs_ts"),
+    (60, {"observation_ts": "  "}, "observation_ts"),
+])
+def test_missing_mark_timestamp_blocks_until_retry(tmp_path, limit, missing, key):
+    _, acct, coord = _mk(tmp_path)
+    _seed(acct)
+    _pending(coord)
+    coord.max_mark_staleness_sec = limit
+    marks = {"EURUSD": dict(EURUSD_MARK, **missing), "USDJPY": JPY_MARK}
+    kwargs = dict(ts_utc=TS, market_marks=marks, fx_quotes={"USDJPY": 1 / 110},
+                  fx_sources={"USDJPY": USDJPY_FX})
+    result = coord.process_pending(**kwargs)
+    assert len(_fills(acct)) == 1
+    assert result[0]["detail"] == "missing_mark_timestamp"
+    assert any(i["category"] == "incomplete_decision_valuation" for i in _incidents(acct))
+    _pending(coord)  # redeliver the same synthetic action
+    marks["EURUSD"][key] = "2021-09-03T05:00:00+05:00"
+    coord.process_pending(**kwargs)
+    coord.process_pending(**kwargs)
+    assert len(_fills(acct)) == 2
+    acct.close()
+
+
+@pytest.mark.parametrize("table,field", [
+    ("fills", "order_id"), ("fills", "fill_id"), ("fills", "execution_ts_utc"),
+    ("orders", "order_id"), ("orders", "confirmed_fill_id"), ("orders", "execution_ts_utc"),
+])
+def test_restart_detects_sqlite_corruption(tmp_path, table, field):
+    import sqlite3
+    from scripts.demo_paper_portfolio import compare_ledgers, extract_ledger
+
+    db, acct, _ = _mk(tmp_path)
+    _seed(acct)
+    acct.close()
+    baseline = extract_ledger(db)
+    assert compare_ledgers(baseline, extract_ledger(db))[0][0]["status"] == "PASS"
+    with sqlite3.connect(db) as conn:
+        assert conn.execute(f"UPDATE {table} SET {field} = ?", ("corrupt",)).rowcount == 1
+    conn.close()
+    rows, diff = compare_ledgers(baseline, extract_ledger(db))
+    assert diff == 0
+    assert any(r["section"] == table and r["field"] == field and r["status"] == "FAIL"
+               for r in rows), rows

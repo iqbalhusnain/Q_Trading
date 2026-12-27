@@ -182,3 +182,18 @@ Baseline HEAD at start: `8374d7a0add42b999117553afb6a3cbc3587002d`.
 - Full repo: `336 passed, 2 warnings` (`python -m pytest -q`).
 - Preserved 8-fill lifecycle values unchanged: final equity `100003.3610237302` (and cash `99997.31495254203` in the extended 8-fill fixture).
 - Evidence: `results/paper_trading_3c2b/` (synthetic_fills.csv, synthetic_daily_equity.csv, synthetic_reconciliation.csv, restart_comparison.csv, quote_causality_tests.csv, exposure_control_tests.csv, acceptance_summary.json, repair_evidence.json).
+
+## 2026-12-27 - Assignment 3C.2B.5 (decision marks and restart verification)
+
+Baseline `3ba27121f0b8b212773ddf5a73c6f8d2a9d542d4`. Seven new regression cases failed before repair.
+
+- With a 60-second freshness limit, an undated EURUSD mark allowed a USDJPY buy of 3567.82794861814 units. Existing positions now require a nonblank `mark_ts`, `instrument_obs_ts` or `observation_ts` even when the maximum age is unset. Missing time produces `missing_mark_timestamp` and a durable incomplete valuation incident. Risk-reducing liquidation remains possible. The demo uses the previous completed synthetic close at 23:59:59 UTC.
+- Six independent single-field SQLite corruptions passed the previous restart comparison. The verifier now reads orders and compares order IDs, confirmed fill IDs, fill IDs and execution timestamps exactly, alongside local IDs and fill event identity. Identity mismatches report the section, row, field and both values even when the monetary discrepancy is zero.
+- Added production-backed tests for missing, null and blank timestamps, alternate timestamp fields, UTC offset normalization, the inclusive age boundary, retry, incident persistence, liquidation and SQLite corruption. Updated successful valuation fixtures to supply observation times.
+
+### Verification - PASS
+
+- Full suite `python -m pytest -q` completed with 347 passed and two dependency deprecation warnings (AnyIO and Dash).
+- `python scripts/demo_paper_portfolio.py` with isolated work and output directories passed. Both databases had 5 traded instruments, 12 parents, 26 fills, 860 daily observations, 240 marks and ending equity 98493.38390037818 USD. All 860 date/equity pairs in each database matched the reviewed CSV exactly. All six generated CSVs matched the tracked reports after newline normalization.
+- Maximum independent daily equity discrepancy 0.0 USD, restart discrepancy 0.0 USD, maximum across all reconciliation fields 1.8189894035458565e-12 USD.
+- Frozen strategy unchanged. Next assignment is 3C.3, independent SQLite accounting verification. No prospective observation started.

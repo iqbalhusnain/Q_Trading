@@ -407,9 +407,9 @@ def run_scenario(db: Path, *, restart: bool = False, duplicate_events: bool = Fa
 
         # execution: causal decision-time marks from previous completed daily bar for all instruments
         market_marks: dict[str, Any] = {
-            sym: {"bid": m["bid"], "ask": m["ask"],
+            sym: {"bid": m["bid"], "ask": m["ask"], "mark_ts": DATES[bar - 1] + "T23:59:59Z",
                   "quote_to_usd_rate": m["quote_to_usd_rate"], "fx_source": m["fx_source"]}
-            for sym, m in ledger.marks_for_all(bar, decision=True).items()
+            for sym, m in all_decision_marks.items() if bar > 0
         }
 
         # Controlled mid-flip restart: commit flip_close, restart before flip_open, then resume.
@@ -609,6 +609,7 @@ def extract_ledger(db: Path) -> dict[str, Any]:
     import sqlite3
     conn = sqlite3.connect(str(db))
     conn.row_factory = sqlite3.Row
+    orders = [dict(r) for r in conn.execute("SELECT * FROM orders WHERE account_run_id='run1' ORDER BY rowid")]
     fills = [dict(r) for r in conn.execute("SELECT * FROM fills WHERE account_run_id='run1' ORDER BY rowid")]
     daily = [dict(r) for r in conn.execute("SELECT * FROM daily_equity WHERE account_run_id='run1' ORDER BY trading_date")]
     marks = [dict(r) for r in conn.execute("SELECT * FROM position_marks WHERE account_run_id='run1' ORDER BY ts_utc,symbol")]
@@ -617,14 +618,23 @@ def extract_ledger(db: Path) -> dict[str, Any]:
     parents = [dict(r) for r in conn.execute("SELECT * FROM parent_trades WHERE account_run_id='run1' ORDER BY symbol,parent_id")]
     cfg = conn.execute("SELECT value_json FROM account_config WHERE account_run_id='run1' AND key='account_state'").fetchone()
     conn.close()
-    return {"fills": fills, "daily": daily, "marks": marks, "states": states,
+    return {"orders": orders, "fills": fills, "daily": daily, "marks": marks, "states": states,
             "incidents": incidents, "parents": parents, "account_state": json.loads(cfg["value_json"])}
 
 
 def compare_ledgers(a: dict[str, Any], b: dict[str, Any]) -> tuple[list[dict[str, Any]], float]:
     rows: list[dict[str, Any]] = []
     max_diff = 0.0
+    exact_fields = {
+        "orders": ("symbol", "side", "order_id", "local_order_id", "confirmed_fill_id",
+                   "execution_ts_utc", "status", "action", "parent_id", "bar"),
+        "fills": ("symbol", "side", "order_id", "local_order_id", "fill_id",
+                  "execution_ts_utc", "event_identity"),
+        "daily": ("trading_date",),
+        "marks": ("symbol", "ts_utc", "valuation_purpose"),
+    }
     numeric_fields = {
+        "orders": ("qty",),
         "fills": ("qty", "price", "realized_pnl_usd", "cash_after_usd", "equity_after_usd",
                   "fees_usd", "multiplier", "quote_to_usd_rate", "bar", "parent_id"),
         "daily": ("cash_usd", "equity_usd", "realized_pnl_usd", "unrealized_pnl_usd"),
@@ -642,10 +652,10 @@ def compare_ledgers(a: dict[str, Any], b: dict[str, Any]) -> tuple[list[dict[str
                 if diff > MAX_DISCREPANCY_USD:
                     rows.append({"section": section, "row": i, "field": f,
                                  "uninterrupted": va, "restart": vb, "discrepancy_usd": diff, "status": "FAIL"})
-            for f in ("symbol", "side", "trading_date", "ts_utc", "valuation_purpose", "local_order_id"):
-                if f in ra and f in rb and str(ra[f] or "") != str(rb[f] or ""):
+            for f in exact_fields[section]:
+                if f not in ra or f not in rb or ra[f] != rb[f]:
                     rows.append({"section": section, "row": i, "field": f,
-                                 "uninterrupted": str(ra[f]), "restart": str(rb[f]),
+                                 "uninterrupted": ra.get(f, "<missing>"), "restart": rb.get(f, "<missing>"),
                                  "discrepancy_usd": 0.0, "status": "FAIL"})
     # JSON payload equality (parents/daily), excluding volatile wall-clock audit stamps
     volatile = {"created_at_utc", "updated_at_utc", "confirmed_at_utc", "heartbeat_utc"}
@@ -741,7 +751,7 @@ def run_exposure_control_controls() -> list[dict[str, Any]]:
         ("missing_non_usd_fx", {}, {"USDJPY": 1 / 110.0}, {},
          {"USDJPY": {"bid": 110.0, "ask": 110.1}}, "block_new_allocation"),
         ("complete_valuation_loss", {}, {"USDJPY": 1 / 110.0}, {"USDJPY": jpy_fx},
-         {"EURUSD": {"bid": 1.2, "ask": 1.2002, "quote_to_usd_rate": 1.0, "fx_source": eur_fx},
+         {"EURUSD": {"bid": 1.2, "ask": 1.2002, "quote_to_usd_rate": 1.0, "fx_source": eur_fx, "mark_ts": ts},
           "USDJPY": {"bid": 110.0, "ask": 110.1, "quote_to_usd_rate": 1 / 110.0, "fx_source": jpy_fx}},
          "execute_with_true_capacity"),
     ]
