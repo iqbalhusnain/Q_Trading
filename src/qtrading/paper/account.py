@@ -117,7 +117,7 @@ class PortfolioAccount:
     def close(self) -> None:
         close_database(self.conn)
 
-    def reload(self) -> None:
+    def reload(self, *, include_sleeves: bool = True) -> None:
         cfg = self.conn.execute("SELECT value_json FROM account_config WHERE account_run_id=? AND key='account_state'", (self.account_run_id,)).fetchone()
         if cfg is None:
             raise ValueError("missing account_state")
@@ -136,6 +136,8 @@ class PortfolioAccount:
                 avg_entry_price=float(r["avg_entry_price"] or 0.0), multiplier=float(r["multiplier"] or 1.0),
                 realized_pnl_usd=float(r["realized_pnl_usd"] or 0.0), fees_usd=float(r["fees_usd"] or 0.0),
             )
+        if not include_sleeves:
+            return
         self.sleeves = {}
         for r in self.conn.execute("SELECT * FROM parent_trades WHERE account_run_id=?", (self.account_run_id,)).fetchall():
             payload = json.loads(r["payload_json"] or "{}")
@@ -583,7 +585,9 @@ class PortfolioAccount:
         before = self._snapshot_state()
         try:
             with transaction(self.conn):
-                self.reload()
+                # Daily marks use positions and cash only. The isolated history writer
+                # already has the sleeves from its latest fill or explicit restore.
+                self.reload(include_sleeves=self.environment != "HISTORICAL_REPLAY")
                 unreal, gross, net, details = self.unrealized_usd(marks=marks, date=date, mode="mark")
                 equity = self.cash_usd + unreal
                 peak = max(self.peak_equity_usd, equity)

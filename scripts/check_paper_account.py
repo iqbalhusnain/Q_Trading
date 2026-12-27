@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from bisect import insort
 import csv
 import hashlib
 import json
@@ -52,8 +53,8 @@ def fx(symbol, day):
         direction, rate = "direct", price
     else:
         raise Unverifiable(f"missing FX source for {symbol}")
-    return rate, dict(source_symbol=source, source_price=price, direction=direction,
-                      source_date=day["close_ts"][:10])
+    date = day.get("observed", {}).get(source, day["close_ts"][:10])
+    return rate, dict(source_symbol=source, source_price=price, direction=direction, source_date=date)
 
 
 def write_csv(path, rows):
@@ -68,6 +69,10 @@ class Replay:
     def __init__(self, conn, run):
         self.conn, self.run = conn, run
         self.daily, self.fills = [], []
+        self.local_dates = defaultdict(list)
+        self.local_buffers = defaultdict(lambda: defaultdict(list))
+        self.spreads = defaultdict(list)
+        self.carries = self.fx_carries = 0
         self.max_error = 0.0
         self.active = {}  # symbol -> (parent, signed quantity, entry price)
         self.parents = {}
@@ -140,6 +145,7 @@ class Replay:
                     market_observations="", fx_observations="")
         self.tables = {t: self.load(t, *k.split()) for t, k in keys.items()}
         run = self.match("account_runs", (), initial_equity_usd=100000.0)
+        self.historical = run["environment"] == "HISTORICAL_REPLAY"
         self.cash = self.peak = run["initial_equity_usd"]
         require(run["environment"] == self.conn.execute(
             "SELECT value FROM db_metadata WHERE key='environment'").fetchone()[0],
@@ -160,10 +166,14 @@ class Replay:
             raw = row["inputs_json"]
             self.check("session_inputs.checksum", row["checksum"], hashlib.sha256(raw.encode()).hexdigest())
             day = json.loads(raw)
-            for name in ("close_ts", "opens", "closes", "fx_closes", "decision_marks", "fx_sources", "intents"):
+            extra = "deltas" if self.historical else "fx_closes"
+            for name in ("close_ts", "opens", "closes", extra, "decision_marks", "fx_sources", "intents"):
                 if name not in day:
                     raise Unverifiable(f"session_inputs bar {bar}: missing {name}")
-            self.validate_session(day, previous, bar, row["trading_date"])
+            if self.historical:
+                self.historical_session(day, previous, bar, row["trading_date"])
+            else:
+                self.validate_session(day, previous, bar, row["trading_date"])
             self.execute(day, previous)
             self.mark(day)
             previous = day
@@ -171,13 +181,75 @@ class Replay:
         self.finish()
         for t, rows in self.tables.items():
             require(not rows, f"{t}: unexpected record {next(iter(rows), None)}")
-        return dict(account_run_id=self.run, initial_equity_usd=run["initial_equity_usd"],
+        details = {}
+        if self.historical:
+            details = dict(carried_marks=self.carries, carried_fx_marks=self.fx_carries,
+                           local_bars=sum(map(len, self.local_dates.values())),
+                           flipped_parents=sum(p["flip_execution_bar"] is not None for p in self.parents.values()))
+        return dict(**details, account_run_id=self.run, initial_equity_usd=run["initial_equity_usd"],
                     instruments=len(self.symbols), completed_parents=sum(p["state"] == "CLOSED"
                     for p in self.parents.values()), fills=len(self.fills), daily_valuations=len(self.daily),
                     position_marks=sum(d["n_positions"] for d in self.daily), open_positions=len(self.active),
                     ending_equity_usd=self.daily[-1]["expected_equity_usd"],
                     max_daily_equity_error_usd=max(d["error_usd"] for d in self.daily),
                     max_error_usd=self.max_error, status="PASS")
+
+    def historical_session(self, day, prev, bar, date):
+        """Rebuild each latest observable price from the sparse session journal."""
+        self.check("session_inputs.bar", day["bar"], bar)
+        self.check("close_ts", day["close_ts"], date + "T23:59:59Z")
+        symbols = set(day["opens"])
+        require(symbols and symbols <= self.symbols and symbols == set(day["closes"]) == set(day["deltas"]),
+                "session_inputs: inconsistent local calendars")
+        if prev:
+            require(prev["close_ts"][:10] < date, "session_inputs: unordered dates")
+        closes = dict(prev["closes"]) if prev else {}
+        observed = dict(prev["observed"]) if prev else {}
+        for sym, q in day["opens"].items():
+            self.check(f"{sym}.bar", q["bar"], len(self.local_dates[sym]))
+            self.local_dates[sym].append(date)
+            buffers = self.local_buffers[sym]
+            er, vol, signals, transitions = day["deltas"][sym]
+            for name, value in (("open", q["bid"]), ("close", day["closes"][sym]["bid"]),
+                                ("spread", q["spread"]), ("er", er), ("vol", vol)):
+                buffers[name].append(value)
+            buffers["signals"].extend(signals)
+            buffers["transition_history"].extend(transitions)
+            self.check(f"{sym}.ts_utc", q["ts_utc"], date + "T00:00:00Z")
+            self.check(f"{sym}.quote_ts_utc", q["quote_ts_utc"], q["ts_utc"])
+            require(instant(q["ts_utc"]) < instant(day["close_ts"]), "quote timestamp causality")
+            history = self.spreads[sym]
+            raw = q["raw_spread"]
+            if raw is not None and raw > 0:
+                insort(history, raw)
+                spread = raw
+            elif history:
+                n = len(history)
+                spread = (history[n // 2] + history[(n - 1) // 2]) / 2
+            else:
+                spread = 0.0
+            self.check(f"{sym}.spread", q["spread"], spread)
+            self.check(f"{sym}.open", q["bid"], q["open"])
+            for pair in (q, day["closes"][sym]):
+                require(pair["bid"] > 0, f"{sym} invalid bid")
+                self.check(f"{sym}.ask", pair["ask"], pair["bid"] + spread)
+            closes[sym] = {k: day["closes"][sym][k] for k in ("bid", "ask")}
+            observed[sym] = date
+        day.update(observed=observed, closes=closes, fx_closes={s: q["bid"] for s, q in closes.items()})
+        # Only the prior snapshot can fund an allocation. USD identity is timeless.
+        required = set(self.active) | {a["symbol"] for a in day["intents"]}
+        marks, sources = {}, {}
+        for sym in required:
+            if not prev or sym not in prev["closes"]:
+                raise Unverifiable(f"{date} missing decision mark for {sym}")
+            rate, src = fx(sym, prev if sym[3:] != "USD" else day)
+            if sym[3:] != "USD":
+                require(src["source_date"] < date, f"{sym} noncausal decision FX")
+            sources[sym] = src
+            marks[sym] = dict(prev["closes"][sym], quote_to_usd_rate=rate, fx_source=src,
+                              instrument_obs_ts=prev["observed"][sym] + "T23:59:59Z")
+        self.check("decision_marks", day["decision_marks"], marks)
+        self.check("fx_sources", day["fx_sources"], sources)
 
     def validate_session(self, day, prev, bar, date):
         self.check("bar", day["bar"], bar)
@@ -222,11 +294,12 @@ class Replay:
         return values
 
     def execute(self, day, prev):
-        bar = day["bar"]
         equity = None
-        intents = sorted(day["intents"], key=lambda a: (RANK[a["action"]], a["symbol"]))
+        ranks = dict(RANK, entry=1) if self.historical else RANK
+        intents = sorted(day["intents"], key=lambda a: (ranks[a["action"]], a["symbol"]))
         for a in intents:
             s, pid, leg, side = (a[k] for k in ("symbol", "parent_id", "action", "side"))
+            bar = day["opens"][s]["bar"]
             self.context = f"bar {bar} {s} P{pid} {leg}"
             self.check("intent.bar", a["bar"], bar)
             require(side in ("buy", "sell") and pid > 0, "invalid side or parent")
@@ -235,7 +308,9 @@ class Replay:
                 parent = pid
                 if a["reason"] == "fresh_signal_after_scheduled_exit":
                     # The expiring parent's signal is reused at the shared open.
-                    disposition, parent = "blocked_expiring", pid - 1
+                    parent = pid - 1
+                    disposition = ("blocked_momentum_expiring" if self.parents[s, parent]["momentum_qty"]
+                                   else "blocked_expiring")
                 direction = 1 if side == "sell" else -1
                 if leg == "flip_close":
                     direction = -direction
@@ -276,7 +351,7 @@ class Replay:
                     capacity = max(0.0, equity - sum(abs(x[3]) for x in values.values()))
                 if leg == "entry":
                     require(key not in self.parents, "duplicate parent")
-                    requested = equity / 28
+                    requested = equity * (1 / 28) if self.historical else equity / 28
                 else:
                     p = self.parents[key]
                     require(p["flip_execution_bar"] == bar and p["momentum_qty"] is None and
@@ -292,6 +367,8 @@ class Replay:
                 qty = sign * target / (px * mult * rate)
                 capacity = max(0.0, capacity - abs(qty) * px * mult * rate)
                 self.active[s] = pid, qty, px
+                if self.historical:
+                    capacity = max(0.0, equity - sum(abs(x[3]) for x in self.values(prev).values()))
                 if leg == "entry":
                     direction = "long" if qty > 0 else "short"
                     self.parents[key] = dict(state="OPEN", final_status="OPEN", entry_bar=bar,
@@ -312,9 +389,12 @@ class Replay:
             unreal = sum(x[4] for x in self.values(prev, (s, q)).values())
             self.confirm(a, oid, local, ts, px, qty, source, rate, realized, before, unreal)
         for s, (pid, _, _) in self.active.items():
+            bar = len(self.local_dates[s]) - 1 if self.historical else day["bar"]
             require(bar < self.parents[s, pid]["entry_bar"] + 20, f"{s} overdue parent")
-        for p in self.parents.values():
-            require(p["flip_execution_bar"] != bar or p["momentum_entry_bar"] == bar, "missing momentum leg")
+        for a in intents:
+            if a["action"] == "flip_close":
+                p = self.parents[a["symbol"], a["parent_id"]]
+                require(p["momentum_entry_bar"] == a["bar"], "missing momentum leg")
 
 
     def confirm(self, a, oid, local, ts, px, qty, source, rate, realized, before, unreal):
@@ -358,6 +438,9 @@ class Replay:
         for s, (mark, rate, source, exposure, pnl) in self.values(day).items():
             _, qty, avg = self.active[s]
             quote = day["closes"][s]
+            obs = day["observed"][s] + "T23:59:59Z" if self.historical else ts
+            self.carries += obs != ts
+            self.fx_carries += source["source_date"] != date
             gross += abs(exposure)
             net += exposure
             unreal += pnl
@@ -370,7 +453,7 @@ class Replay:
                        mark_price=mark, liquidation_mark=mark, unrealized_pnl_usd=pnl,
                        position_quantity=qty, avg_entry_price=avg, multiplier=multiplier(s),
                        quote_currency=s[3:], quote_to_usd_rate=rate, fx_source_symbol=source["source_symbol"],
-                       fx_source_price=source["source_price"], fx_source_ts=date, instrument_obs_ts=ts,
+                       fx_source_price=source["source_price"], fx_source_ts=source["source_date"], instrument_obs_ts=obs,
                        valuation_ts_utc=ts, valuation_purpose="daily_mark", payload_json=details)
         equity = self.cash + unreal
         self.peak = max(self.peak, equity)
@@ -396,17 +479,34 @@ class Replay:
         for s in self.symbols:
             pid, qty, avg = self.active.get(s, (None, 0.0, 0.0))
             side = ("long" if qty > 0 else "short") if qty else None
-            bar = len(self.daily) - 1
+            dates = self.local_dates[s] if self.historical else [d["trading_date"] for d in self.daily]
+            bar = len(dates) - 1
             row = self.match("strategy_states", (s,), bar_index=bar)
             saved = json.loads(row["state_json"])
+            if saved.get("journal"):
+                raise Unverifiable("unfinished historical replay: compact checkpoint only")
             st = saved["state"]
             self.check("strategy_states.account_run_id", saved["account_run_id"], self.run)
             ids = [f"{s}|bar_close|{i}|0" for i in range(bar + 1)]
+            if self.historical:
+                while len(ids) > 5000:
+                    ids = ids[3001:]
+                require(saved["buffers"]["dates"] == dates, f"strategy_states.{s}.dates mismatch")
+                for name, series in self.local_buffers[s].items():
+                    if name == "signals":
+                        actual = saved["outputs"][name]
+                    elif name == "transition_history":
+                        actual = st[name]
+                    else:
+                        actual = saved["buffers"][name]
+                        if name in ("er", "vol"):
+                            actual = [None if math.isnan(x) else x for x in actual]
+                    require(actual == series, f"strategy_states.{s}.{name} disagrees with session journal")
             require(st["processed_event_ids"] == ids, f"strategy_states.{s}.processed_event_ids mismatch")
             signals = saved["outputs"]["signals"]
             for i, parent, direction, disposition in self.signals[s]:
                 matches = [x for x in signals if x["signal_bar"] == i and x["symbol"] == s
-                           and x["signal_date"] == self.daily[i]["trading_date"]
+                           and x["signal_date"] == dates[i]
                            and x["parent"] == parent and x["sign"] == direction
                            and x["disposition"] == disposition and x["regime_ok"]]
                 require(len(matches) == 1, f"strategy_states.{s} missing or duplicate {disposition} signal at {i}")

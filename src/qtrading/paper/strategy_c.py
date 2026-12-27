@@ -370,13 +370,16 @@ class StrategyCInstrument:
         self.spread.append(spread_v)
         self.dates.append(date_v)
         # store er/vol for completed close i (causal)
-        self.er.append(efficiency_ratio_at(np.asarray(self.close), i))
-        self.vol.append(vol_at(np.asarray(self.close), i))
+        # The longest price dependency is ER(96), including the lagged close.
+        prices = np.asarray(self.close[-97:])
+        j = len(prices) - 1
+        self.er.append(efficiency_ratio_at(prices, j))
+        self.vol.append(vol_at(prices, j))
         self._max_seen_bar = i
 
         # canonical indicator computation (no external override required)
-        z = zscore_at(np.asarray(self.close), i)
-        z_prev = zscore_at(np.asarray(self.close), i - 1) if i > 0 else np.nan
+        z = zscore_at(prices, j)
+        z_prev = zscore_at(prices, j - 1) if i > 0 else np.nan
         er_t, vol_t = self._regime_at(i)
         sig = cross_sign(z_prev, z)
 

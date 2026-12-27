@@ -10,7 +10,7 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 | 3B and 3B.1 | PASS | Production Strategy C engine, correctness repairs and historical parity. |
 | 3C.1 through 3C.2B.5 | PASS | SQLite persistence, simulated accounting, coordinator and synthetic demonstration. |
 | 3C.3 | PASS | Standalone independent account verification and coordinator hardening. |
-| 3C.4 | NOT STARTED | Complete historical replay through the persistent account. |
+| 3C.4 | PASS | Complete historical replay through the persistent account. |
 | 3C.5 | NOT STARTED | Crash recovery, corruption detection and backup. |
 | 3D | NOT STARTED | Read-only MT5 market data. |
 | 3E | NOT STARTED | Paper runtime, scheduling and reconciliation. |
@@ -214,3 +214,13 @@ Baseline `535838979cdcfb287d180524c506c9b8b7be33e0`. Reproduced all six failures
 - Both runs reproduced five instruments, 12 completed parents, 26 fills, 860 valuations, 240 marks and zero open positions. Ending equity 98493.38390037818 USD. Maximum error 1.8189894035458565e-12 USD. Daily equity and restart discrepancies were zero. All three baseline synthetic CSVs matched. An additional 635-session check reconciled four open positions.
 - 294/294 corruptions detected, 0 missed. Targeted pytest passed 62 tests. Full pytest passed 360 tests with two dependency warnings (AnyIO and Dash). No skips. Evidence is in `results/paper_trading_3c3/`.
 - Next scope is 3C.4 historical replay through the persistent account. No historical replay, broker integration or prospective activation was started in 3C.3.
+
+## 2026-12-27 - Assignment 3C.4 - PASS
+
+Baseline `cc6def454f65409acc6b6c7247c9c3fd841b4b11`. See `docs/HISTORICAL_PAPER_REPLAY_3C4.md`, `PAPER_HISTORICAL_REPLAY_3C4.md`, `PAPER_HISTORICAL_RECONCILIATION_3C4.md` and `results/paper_trading_3c4/`.
+
+- Replayed 242,039 observed D1 bars for 28 instruments from 1971-01-03 through 2026-12-08. Local sessions govern signals and holding periods. Raw histories and SQLite files stay local.
+- Production Strategy C and persistent accounting matched all 439 parents (163 flipped), 1204 fills and 15912 daily valuations. No skipped fills. Ending equity 112109.61805902966 USD. Frozen reference 112109.61805902963 USD. Maximum daily equity error 5.820766091346741e-11 USD. The first rounding difference traces to CSV parsing of EURUSD parent 4.
+- Independent verification matched every daily equity exactly for both accounts. Nine restart scenarios, 18 tables and zero deterministic mismatches. All historical references and frozen trading parameters preserved.
+- Tests passed: 13 targeted, 373 full, 294 original corruption cases detected. Two existing dependency warnings. Fresh synthetic demo passed.
+- Next scope is 3C.5 crash recovery, corruption detection and backup. No 3C.5 work, MT5 integration, dashboard or prospective activation started.

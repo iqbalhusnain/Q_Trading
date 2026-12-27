@@ -47,6 +47,7 @@ class PendingAction:
 class PortfolioCoordinator:
     def __init__(self, account: PortfolioAccount, *, instruments: list[str] | None = None):
         self.account = account
+        self.historical_sessions = False
         self.instruments: dict[str, StrategyCInstrument] = {}
         self.pending: list[PendingAction] = []
         self.fill_log: list[dict[str, Any]] = []
@@ -354,6 +355,9 @@ class PortfolioCoordinator:
 
         # phase 2: opens (momentum first, then fresh entries)
         opens_sorted = sorted(opens, key=lambda a: (0 if a.is_flip_open else 1, a.symbol, a.local_order_id))
+        if self.historical_sessions:
+            # Frozen 2C combines both opening legs in one symbol-ordered phase.
+            opens_sorted.sort(key=lambda a: (a.symbol, a.local_order_id))
         for a in opens_sorted:
             if a.is_flip_open and (a.symbol, a.parent_id) in failed_flip_close:
                 results.append({"status": "rejected", "reason": "flip_close_failed", "symbol": a.symbol, "action": a.action, "parent_id": a.parent_id})
@@ -361,7 +365,7 @@ class PortfolioCoordinator:
                 continue
             if a.is_entry:
                 # fresh entry allocation
-                target_usd = equity_snapshot / 28.0
+                target_usd = equity_snapshot * (1.0 / 28) if self.historical_sessions else equity_snapshot / 28.0
                 # apply gross cap incrementally
                 if target_usd > remaining_gross_capacity:
                     target_usd = max(0.0, remaining_gross_capacity)
@@ -397,7 +401,13 @@ class PortfolioCoordinator:
                 qty = float(res.get("qty", 0.0))
                 mult = 100.0 if a.symbol.upper() == "XAUUSD" else 1.0
                 rate = self._fx_rate(a.symbol, fx_quotes)
-                remaining_gross_capacity = max(0.0, remaining_gross_capacity - qty * px * mult * rate)
+                if self.historical_sessions:
+                    gross = self._gross_exposure_usd(
+                        market_marks=dict(market_marks, _event_ts_utc=event_iso),
+                        fx_quotes=fx_quotes, fx_sources=fx_sources)
+                    remaining_gross_capacity = max(0.0, equity_snapshot - gross)
+                else:
+                    remaining_gross_capacity = max(0.0, remaining_gross_capacity - qty * px * mult * rate)
         self.persist_strategy_states()
         return results
 
@@ -442,7 +452,8 @@ class PortfolioCoordinator:
 
         # Atomic financial+strategy persistence: apply strategy in memory speculatively,
         # persist strategy_states in the same DB transaction as the fill, rollback both on failure.
-        st_snapshot = {sname: inst.get_state() for sname, inst in self.instruments.items()}
+        st_snapshot = {sname: inst.get_state() for sname, inst in self.instruments.items()
+                       if not self.historical_sessions or sname == sym}
         self._apply_strategy_state(a, qty=qty, price=float(a.price), rate=rate)
         def _before_commit():
             self.persist_strategy_states(manage_tx=False)
@@ -455,6 +466,7 @@ class PortfolioCoordinator:
                                           is_entry=a.is_entry, is_exit=a.is_exit, is_flip_close=a.is_flip_close, is_flip_open=a.is_flip_open,
                                           initial_allocated_usd=getattr(a, '_target_usd', None) if a.is_entry else None,
                                           bid=a.bid, ask=a.ask, valuation_marks=marks, valuation_date=(ts_utc[:10] if ts_utc else None),
+                                          manage_tx=not (self.historical_sessions and self.account.conn.in_transaction),
                                           before_commit=_before_commit)
         except Exception:
             # restore in-memory strategy to match rolled-back DB
