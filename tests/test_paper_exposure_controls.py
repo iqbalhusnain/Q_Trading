@@ -274,26 +274,51 @@ def test_helpers_never_fabricate_marks_or_fx(tmp_path):
     acct.close()
 
 
-@pytest.mark.parametrize("limit,missing,key", [
-    (60, {}, "mark_ts"),
-    (None, {"mark_ts": None}, "instrument_obs_ts"),
-    (60, {"observation_ts": "  "}, "observation_ts"),
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("limit,missing,key,reason", [
+    (60, {}, "mark_ts", "missing_mark_timestamp"),
+    (None, {"mark_ts": None}, "instrument_obs_ts", "missing_mark_timestamp"),
+    (60, {"observation_ts": "  "}, "observation_ts", "missing_mark_timestamp"),
+    (60, {"mark_ts": TS, "instrument_obs_ts": "2099-01-01"}, "mark_ts", "conflicting_mark_timestamp"),
+    (60, {"mark_ts": TS, "observation_ts": "bad"}, "mark_ts", "malformed_mark_timestamp"),
+    (60, {"mark_ts": TS, "observation_ts": "2021-09-03T00:00:59Z"}, "mark_ts", "conflicting_mark_timestamp"),
 ])
-def test_missing_mark_timestamp_blocks_until_retry(tmp_path, limit, missing, key):
+def test_missing_mark_timestamp_blocks_until_retry(tmp_path, limit, missing, key, reason, restart):
     _, acct, coord = _mk(tmp_path)
     _seed(acct)
-    _pending(coord)
+    st = coord.instruments["USDJPY"].st
+    st.state, st.current_parent_id = "PENDING_ENTRY", 2
+    st.pending_actions = [dict(action="entry", due_bar=1, parent_id=2, side="long",
+                               signal_direction=-1, signal_bar=0, reason="fresh_signal")]
+    bar = dict(bar=1, bid=110.0, ask=110.1, ts_utc=TS, quote_ts_utc=TS)
     coord.max_mark_staleness_sec = limit
     marks = {"EURUSD": dict(EURUSD_MARK, **missing), "USDJPY": JPY_MARK}
     kwargs = dict(ts_utc=TS, market_marks=marks, fx_quotes={"USDJPY": 1 / 110},
                   fx_sources={"USDJPY": USDJPY_FX})
+    assert coord.on_open("USDJPY", bar)["actions"] == ["entry"]
     result = coord.process_pending(**kwargs)
     assert len(_fills(acct)) == 1
-    assert result[0]["detail"] == "missing_mark_timestamp"
+    assert result[0]["detail"] == reason
+    if restart:
+        acct.close()
+        _, acct, coord = _mk(tmp_path, reopen=True)
+        coord.restore()
+        coord.max_mark_staleness_sec = limit
     assert any(i["category"] == "incomplete_decision_valuation" for i in _incidents(acct))
-    _pending(coord)  # redeliver the same synthetic action
-    marks["EURUSD"][key] = "2021-09-03T05:00:00+05:00"
+    marks["EURUSD"] = dict(EURUSD_MARK, **{key: "2021-09-03T05:00:00+05:00"})
+    if reason == "conflicting_mark_timestamp":
+        marks["EURUSD"]["instrument_obs_ts"] = "2021-09-03T00:00:00Z"
+    assert coord.on_open("USDJPY", bar)["actions"] == ["entry"]
+    assert coord.on_open("USDJPY", bar)["status"] == "duplicate"
+    assert coord.process_pending(**kwargs)[0]["status"] == "ok"
+    assert coord.on_open("USDJPY", bar)["actions"] == []
     coord.process_pending(**kwargs)
+    assert len(_fills(acct)) == 2
+    assert coord.instruments["USDJPY"].st.scheduled_exit_bar == 21
+    acct.close()
+    _, acct, coord = _mk(tmp_path, reopen=True)
+    coord.restore()
+    assert coord.on_open("USDJPY", bar)["actions"] == []
     coord.process_pending(**kwargs)
     assert len(_fills(acct)) == 2
     acct.close()

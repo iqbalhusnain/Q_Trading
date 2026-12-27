@@ -7,11 +7,16 @@ Status values: `NOT STARTED` | `IN PROGRESS` | `PASS` | `FAIL` | `BLOCKED`
 | Milestone | Status | Notes |
 |---|---|---|
 | 3A â€” Remaining timing correction and frozen paper protocol | PASS | Fixed portfolio replay gross-exposure cap to use decision-time (prev-bar/prev-FX) exposure during sequential entry sizing; added regression tests. Frozen historical portfolio results unchanged. Protocol frozen in `docs/PAPER_TRADING_PROTOCOL_V1.md`. |
-| 3B â€” Production Strategy C state machine and historical parity | NOT STARTED | Reuse verified `scripts/strategy_execution.py` / `scripts/mr_alpha.py` logic; implement persistent C state machine and historical parity harness. |
-| 3C â€” Persistent simulated account, SQLite and independent verifier | NOT STARTED | SQLite transactional accounting, restart-safe/idempotent state, backups/integrity checks, independent verifier. |
-| 3D â€” Read-only MT5 adapter and automated execution scheduler | NOT STARTED | Read-only MT5 market-data adapter (no order submission), session/completed-bar detection, pending-order scheduler, missed-execution policy. |
-| 3E â€” Professional dashboard and notifications | NOT STARTED | Localhost FastAPI+HTML/CSS/JS/Plotly dashboard, local Windows notifications, exports. |
-| 3F â€” Windows installation, recovery tests and operational readiness | NOT STARTED | Windows launchers, isolated venv/pinned deps, recovery/crash/duplicate-startup tests, readiness report. |
+| 3B and 3B.1 | PASS | Production Strategy C engine, correctness repairs and historical parity. |
+| 3C.1 through 3C.2B.5 | PASS | SQLite persistence, simulated accounting, coordinator and synthetic demonstration. |
+| 3C.3 | PASS | Standalone independent account verification and coordinator hardening. |
+| 3C.4 | NOT STARTED | Complete historical replay through the persistent account. |
+| 3C.5 | NOT STARTED | Crash recovery, corruption detection and backup. |
+| 3D | NOT STARTED | Read-only MT5 market data. |
+| 3E | NOT STARTED | Paper runtime, scheduling and reconciliation. |
+| 3F | NOT STARTED | Dashboard, Windows launchers and readiness assessment. |
+
+The dated entries below retain the historical record. Use the latest milestone for continuation.
 
 ## 3A verification evidence (completed this session)
 
@@ -197,3 +202,15 @@ Baseline `3ba27121f0b8b212773ddf5a73c6f8d2a9d542d4`. Seven new regression cases 
 - `python scripts/demo_paper_portfolio.py` with isolated work and output directories passed. Both databases had 5 traded instruments, 12 parents, 26 fills, 860 daily observations, 240 marks and ending equity 98493.38390037818 USD. All 860 date/equity pairs in each database matched the reviewed CSV exactly. All six generated CSVs matched the tracked reports after newline normalization.
 - Maximum independent daily equity discrepancy 0.0 USD, restart discrepancy 0.0 USD, maximum across all reconciliation fields 1.8189894035458565e-12 USD.
 - Frozen strategy unchanged. Next assignment is 3C.3, independent SQLite accounting verification. No prospective observation started.
+
+## 2026-12-27 - Assignment 3C.3 - PASS
+
+Baseline `535838979cdcfb287d180524c506c9b8b7be33e0`. Reproduced all six failures before repair.
+
+- Normalize and validate every decision timestamp alias. Release a blocked opening delivery for retry through the public coordinator, including across restart. Confirmed orders execute once.
+- Compare deterministic columns across 18 tables. Deletion of cash entries, positions or processed events and altered fill FX source prices now fail comparison.
+- Schema v4 adds session inputs with pre-execution strategy intents, quotes, prior marks and close observations. Daily evidence is transactional. New XAUUSD registrations use the existing multiplier of 100.
+- `scripts/check_paper_account.py` independently replays both databases read-only. Missing legacy evidence returns UNVERIFIABLE. See `PAPER_ACCOUNT_SPEC.md` and `PAPER_ACCOUNT_RECONCILIATION.md` for scope, reproduction and limitations.
+- Both runs reproduced five instruments, 12 completed parents, 26 fills, 860 valuations, 240 marks and zero open positions. Ending equity 98493.38390037818 USD. Maximum error 1.8189894035458565e-12 USD. Daily equity and restart discrepancies were zero. All three baseline synthetic CSVs matched. An additional 635-session check reconciled four open positions.
+- 294/294 corruptions detected, 0 missed. Targeted pytest passed 62 tests. Full pytest passed 360 tests with two dependency warnings (AnyIO and Dash). No skips. Evidence is in `results/paper_trading_3c3/`.
+- Next scope is 3C.4 historical replay through the persistent account. No historical replay, broker integration or prospective activation was started in 3C.3.

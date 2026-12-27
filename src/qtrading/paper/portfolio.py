@@ -41,6 +41,7 @@ class PendingAction:
     is_flip_close: bool = False
     is_flip_open: bool = False
     local_parent_id: int | None = None
+    open_event_key: tuple[Any, ...] | None = None
 
 
 class PortfolioCoordinator:
@@ -64,7 +65,8 @@ class PortfolioCoordinator:
         inst = StrategyCInstrument(symbol=symbol, account_run_id=self.account.account_run_id)
         self.instruments[symbol] = inst
         self._bar_counter.setdefault(symbol, -1)
-        ensure_instrument(self.account.conn, account_run_id=self.account.account_run_id, symbol=symbol)
+        ensure_instrument(self.account.conn, account_run_id=self.account.account_run_id, symbol=symbol,
+                          contract_multiplier=100.0 if symbol.upper() == "XAUUSD" else 1.0)
         return inst
 
     # ---------- event ingestion ----------
@@ -172,7 +174,7 @@ class PortfolioCoordinator:
         ask = float(raw_ask)
 
         def _pending_kwargs() -> dict[str, Any]:
-            return {"execution_ts_utc": ts, "event_ts_utc": ts, "quote_ts_utc": quote_ts}
+            return {"open_event_key": event_key, "execution_ts_utc": ts, "event_ts_utc": ts, "quote_ts_utc": quote_ts}
 
         def _side_to_order(side_name: str) -> tuple[str, float]:
             s = str(side_name).lower()
@@ -339,7 +341,9 @@ class PortfolioCoordinator:
         if not val["complete"]:
             self._record_valuation_incident(event_iso, val)
             for a in sorted(opens, key=lambda a: (0 if a.is_flip_open else 1, a.symbol, a.local_order_id)):
-                # incomplete valuation is retryable: preserve canonical pending_actions
+                # Release only the rejected delivery. Canonical intent survives restore.
+                if a.open_event_key is not None:
+                    self._seen_open_events.discard(a.open_event_key)
                 results.append({"status": "rejected", "reason": "incomplete_valuation", "symbol": a.symbol,
                                 "action": a.action, "detail": val["reason"], "incomplete_symbols": val["incomplete_symbols"]})
                 self._record_incident(a, "incomplete_valuation",
@@ -626,14 +630,16 @@ class PortfolioCoordinator:
             return None, None, "invalid_mark_bid_ask", None
         if not (_math.isfinite(bid) and _math.isfinite(ask)) or bid <= 0 or ask <= 0 or ask < bid:
             return None, None, "invalid_mark_bid_ask", None
-        mark_ts = next((m[k] for k in ("mark_ts", "instrument_obs_ts", "observation_ts")
-                        if m.get(k) is not None and str(m[k]).strip()), None)
-        if mark_ts is None:
+        aliases = [m[k] for k in ("mark_ts", "instrument_obs_ts", "observation_ts") if k in m]
+        if not aliases or any(v is None or not str(v).strip() for v in aliases):
             return None, None, "missing_mark_timestamp", None
         try:
-            mdt = self._normalize_ts_utc(mark_ts, "mark_ts")
-        except ValueError:
+            times = {self._normalize_ts_utc(v, "mark_ts") for v in aliases}
+        except (ValueError, OverflowError):
             return None, None, "malformed_mark_timestamp", None
+        if len(times) != 1:
+            return None, None, "conflicting_mark_timestamp", None
+        mdt = times.pop()
         if mdt > event_dt:
             return None, None, "future_mark_timestamp", None
         max_stale = self.max_mark_staleness_sec
@@ -773,8 +779,19 @@ class PortfolioCoordinator:
             marks[sym] = mark
         return marks
 
-    def record_daily_valuation(self, *, date: str, marks: dict[str, dict[str, Any]], ts_utc: str | None = None) -> dict[str, Any]:
-        return self.account.record_daily_valuation(date=date, marks=marks, ts_utc=ts_utc)
+    def session_inputs(self, *, opens, market_marks, fx_sources):
+        """Capture raw inputs before execution, including intents later denied by the cap."""
+        return json.loads(json.dumps({
+            "opens": opens, "decision_marks": market_marks, "fx_sources": fx_sources,
+            "intents": [{k: getattr(a, k) for k in
+                         ("symbol", "parent_id", "action", "side", "reason", "bar")}
+                        for a in self.pending],
+        }, allow_nan=False))
+
+    def record_daily_valuation(self, *, date: str, marks: dict[str, dict[str, Any]],
+                               ts_utc: str | None = None, audit_inputs=None) -> dict[str, Any]:
+        return self.account.record_daily_valuation(date=date, marks=marks, ts_utc=ts_utc,
+                                                   audit_inputs=audit_inputs)
 
     def persist_strategy_states(self, *, manage_tx: bool = True) -> None:
         from .database import transaction, utc_now

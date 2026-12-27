@@ -1,0 +1,78 @@
+{
+  "status": "PASS",
+  "checks": {
+    "replay": true,
+    "restart": true,
+    "tests": true,
+    "corruption": true,
+    "demo": true,
+    "baseline": true
+  },
+  "pytest": {
+    "targeted": {
+      "total": 62,
+      "passed": 62,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0
+    },
+    "full": {
+      "total": 360,
+      "passed": 360,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0
+    }
+  },
+  "corruption": {
+    "attempted": 294,
+    "passed": 294,
+    "failed": 0
+  },
+  "uninterrupted": {
+    "account_run_id": "run1",
+    "initial_equity_usd": 100000.0,
+    "instruments": 5,
+    "completed_parents": 12,
+    "fills": 26,
+    "daily_valuations": 860,
+    "position_marks": 240,
+    "open_positions": 0,
+    "ending_equity_usd": 98493.38390037818,
+    "max_daily_equity_error_usd": 0.0,
+    "max_error_usd": 1.8189894035458565e-12,
+    "status": "PASS"
+  },
+  "restart": {
+    "account_run_id": "run1",
+    "initial_equity_usd": 100000.0,
+    "instruments": 5,
+    "completed_parents": 12,
+    "fills": 26,
+    "daily_valuations": 860,
+    "position_marks": 240,
+    "open_positions": 0,
+    "ending_equity_usd": 98493.38390037818,
+    "max_daily_equity_error_usd": 0.0,
+    "max_error_usd": 1.8189894035458565e-12,
+    "status": "PASS"
+  },
+  "restart_max_error_usd": 0.0,
+  "demo_controls": {
+    "10_uninterrupted_vs_restart_identical": "PASS",
+    "1_event_time_quote_causality": "PASS",
+    "2_durable_incidents_and_state_preservation": "PASS",
+    "3_decision_time_valuation_no_silent_skips": "PASS",
+    "4_no_entry_price_or_fx1_substitution": "PASS",
+    "5_risk_increasing_blocked_on_incomplete_valuation": "PASS",
+    "6_risk_reducing_liquidations_unblocked": "PASS",
+    "7_synthetic_multi_instrument_event_loop": "PASS",
+    "8_required_scenario_coverage": "PASS",
+    "9_independent_reconciliation_max_1e_6": "PASS"
+  },
+  "baseline_csv_matches": {
+    "synthetic_daily_equity.csv": true,
+    "synthetic_fills.csv": true,
+    "synthetic_reconciliation.csv": true
+  }
+}

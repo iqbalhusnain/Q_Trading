@@ -1,0 +1,483 @@
+"""Read-only, standard-library replay of audited Strategy C paper sessions."""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import sqlite3
+import sys
+from collections import defaultdict
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+TOL = 1e-6
+LEGS = {"entry": "E", "exit": "X", "flip_close": "FC", "flip_open": "MO"}
+RANK = {"exit": 0, "flip_close": 0, "flip_open": 1, "entry": 2}
+
+
+class Unverifiable(ValueError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def instant(value):
+    dt = datetime.fromisoformat(value)
+    require(dt.tzinfo is not None, f"ambiguous timestamp {value}")
+    return dt.astimezone(timezone.utc)
+
+
+def multiplier(symbol):
+    return 100.0 if symbol == "XAUUSD" else 1.0
+
+
+def fx(symbol, day):
+    quote = symbol[3:]
+    prices = day["fx_closes"]
+    if quote == "USD":
+        source, price, direction, rate = "USD", 1.0, "identity", 1.0
+    elif "USD" + quote in prices:
+        source = "USD" + quote
+        price = prices[source]
+        direction, rate = "inverse", 1 / price
+    elif quote + "USD" in prices:
+        source = quote + "USD"
+        price = prices[source]
+        direction, rate = "direct", price
+    else:
+        raise Unverifiable(f"missing FX source for {symbol}")
+    return rate, dict(source_symbol=source, source_price=price, direction=direction,
+                      source_date=day["close_ts"][:10])
+
+
+def write_csv(path, rows):
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        if rows:
+            writer = csv.DictWriter(stream, fieldnames=rows[0])
+            writer.writeheader()
+            writer.writerows(rows)
+
+
+class Replay:
+    def __init__(self, conn, run):
+        self.conn, self.run = conn, run
+        self.daily, self.fills = [], []
+        self.max_error = 0.0
+        self.active = {}  # symbol -> (parent, signed quantity, entry price)
+        self.parents = {}
+        self.pnl = defaultdict(float)
+        self.last = {}
+        self.signals = defaultdict(list)
+        self.ordering = {}
+        self.max_dd = self.realized = 0.0
+        self.context = "database"
+
+    def check(self, label, actual, expected):
+        if isinstance(expected, dict):
+            require(isinstance(actual, dict), f"{label}: expected object")
+            for k, v in expected.items():
+                require(k in actual, f"{label}.{k} missing")
+                self.check(f"{label}.{k}", actual[k], v)
+            require(actual.keys() == expected.keys(), f"{label}: unexpected {actual.keys() - expected.keys()}")
+            return
+        if type(expected) in (int, float):
+            require(type(actual) in (int, float) and math.isfinite(actual) and math.isfinite(expected),
+                    f"{label}: invalid number {actual!r}")
+            error = abs(actual - expected)
+            monetary = label.endswith(("_usd", ".cash_after", ".cash_before"))
+            if monetary:
+                self.max_error = max(self.max_error, error)
+            if error <= (TOL if monetary else 1e-12):
+                return
+        elif actual == expected:
+            return
+        raise ValueError(f"{label}: expected {expected!r}, found {actual!r}")
+
+    def load(self, table, *keys):
+        result = {}
+        for row in self.conn.execute(f"SELECT * FROM {table} WHERE account_run_id=? ORDER BY rowid",
+                                     (self.run,)):
+            key = tuple(row[k] for k in keys)
+            require(key not in result, f"{table}: duplicate {key}")
+            result[key] = dict(row)
+        return result
+
+    def match(self, table, key, **expected):
+        row = self.tables[table].pop(key, None)
+        label = f"{table}{key}"
+        require(row is not None, f"{label}: missing record")
+        for k, v in expected.items():
+            value = row[k]
+            if k.endswith("_json") and v is not None:
+                try:
+                    value = json.loads(value)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"{label}.{k}: invalid JSON") from exc
+            self.check(f"{label}.{k}", value, v)
+        if table in ("fills", "cash_ledger"):
+            require(row["id"] > self.ordering.get(table, 0), f"{table}.id out of sequence")
+            self.ordering[table] = row["id"]
+        return row
+
+    def verify(self):
+        integrity = [r[0] for r in self.conn.execute("PRAGMA integrity_check")]
+        require(integrity == ["ok"], f"SQLite integrity_check: {integrity}")
+        violation = self.conn.execute("PRAGMA foreign_key_check").fetchone()
+        require(not violation, f"foreign_key_check {tuple(violation) if violation else ''}")
+        if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name='session_inputs'").fetchone():
+            raise Unverifiable("session_inputs unavailable: pre-v4 database")
+        keys = dict(account_runs="", account_config="key", instruments="symbol", orders="order_id",
+                    fills="fill_id", cash_ledger="fill_id", processed_events="event_identity",
+                    positions="symbol", parent_trades="symbol parent_id", daily_equity="trading_date",
+                    position_marks="symbol ts_utc", strategy_states="symbol",
+                    accounting_incidents="event_identity", pending_actions="", signals="",
+                    market_observations="", fx_observations="")
+        self.tables = {t: self.load(t, *k.split()) for t, k in keys.items()}
+        run = self.match("account_runs", (), initial_equity_usd=100000.0)
+        self.cash = self.peak = run["initial_equity_usd"]
+        require(run["environment"] == self.conn.execute(
+            "SELECT value FROM db_metadata WHERE key='environment'").fetchone()[0],
+            "account_runs.environment mismatch")
+        sessions = self.load("session_inputs", "bar")
+        if not sessions:
+            raise Unverifiable("session_inputs missing: cannot reconstruct quotes, intents or daily valuations")
+        self.symbols = {k[0] for k in self.tables["instruments"]}
+        require(self.symbols, "instruments empty")
+        for sym in self.symbols:
+            self.match("instruments", (sym,), active=1, contract_multiplier=multiplier(sym),
+                       currency=None, quote_currency=None)
+        previous = None
+        for bar in range(len(sessions)):
+            self.context = f"session_inputs bar {bar}"
+            require((bar,) in sessions, f"missing session_inputs bar {bar}")
+            row = sessions[bar,]
+            raw = row["inputs_json"]
+            self.check("session_inputs.checksum", row["checksum"], hashlib.sha256(raw.encode()).hexdigest())
+            day = json.loads(raw)
+            for name in ("close_ts", "opens", "closes", "fx_closes", "decision_marks", "fx_sources", "intents"):
+                if name not in day:
+                    raise Unverifiable(f"session_inputs bar {bar}: missing {name}")
+            self.validate_session(day, previous, bar, row["trading_date"])
+            self.execute(day, previous)
+            self.mark(day)
+            previous = day
+        self.context = "final state"
+        self.finish()
+        for t, rows in self.tables.items():
+            require(not rows, f"{t}: unexpected record {next(iter(rows), None)}")
+        return dict(account_run_id=self.run, initial_equity_usd=run["initial_equity_usd"],
+                    instruments=len(self.symbols), completed_parents=sum(p["state"] == "CLOSED"
+                    for p in self.parents.values()), fills=len(self.fills), daily_valuations=len(self.daily),
+                    position_marks=sum(d["n_positions"] for d in self.daily), open_positions=len(self.active),
+                    ending_equity_usd=self.daily[-1]["expected_equity_usd"],
+                    max_daily_equity_error_usd=max(d["error_usd"] for d in self.daily),
+                    max_error_usd=self.max_error, status="PASS")
+
+    def validate_session(self, day, prev, bar, date):
+        self.check("bar", day["bar"], bar)
+        self.check("close_ts", day["close_ts"], date + "T23:59:59Z")
+        close = instant(day["close_ts"])
+        if prev:
+            require(instant(prev["close_ts"]) < close, "non-increasing session dates")
+        for name in ("opens", "closes"):
+            require(set(day[name]) == self.symbols, f"{name}: instruments mismatch")
+            for s, q in day[name].items():
+                require(0 < q["bid"] <= q["ask"] and math.isfinite(q["ask"]), f"{s} invalid {name} bid/ask")
+        for src, price in day["fx_closes"].items():
+            require(0 < price and math.isfinite(price), f"invalid FX price {src}")
+        marks, sources = {}, {}
+        for s, q in day["opens"].items():
+            event = instant(q["ts_utc"])
+            self.check(f"{s}.bar", q["bar"], bar)
+            require(event.date().isoformat() == date and instant(q["quote_ts_utc"]) <= event < close,
+                    f"{s} quote timestamp causality")
+            if prev:
+                require(instant(prev["close_ts"]) < event, f"{s} future decision mark")
+                rate, source = fx(s, prev)
+                marks[s] = dict(prev["closes"][s], mark_ts=prev["close_ts"],
+                                quote_to_usd_rate=rate, fx_source=source)
+                if s[3:] != "USD":
+                    sources[s] = source
+        self.check("decision_marks", day["decision_marks"], marks)
+        if prev:
+            self.check("fx_sources", day["fx_sources"], sources)
+        elif day["intents"]:
+            raise Unverifiable("missing prior session for opening allocation")
+
+    def values(self, day, execution=None):
+        values = {}
+        for s, (_, qty, avg) in self.active.items():
+            quote = execution[1] if execution and s == execution[0] else day["closes"][s]
+            mark = quote["bid" if qty > 0 else "ask"]
+            rate, source = fx(s, day)
+            net = qty * mark * multiplier(s) * rate
+            pnl = qty * (mark - avg) * multiplier(s) * rate
+            values[s] = (mark, rate, source, net, pnl)
+        return values
+
+    def execute(self, day, prev):
+        bar = day["bar"]
+        equity = None
+        intents = sorted(day["intents"], key=lambda a: (RANK[a["action"]], a["symbol"]))
+        for a in intents:
+            s, pid, leg, side = (a[k] for k in ("symbol", "parent_id", "action", "side"))
+            self.context = f"bar {bar} {s} P{pid} {leg}"
+            self.check("intent.bar", a["bar"], bar)
+            require(side in ("buy", "sell") and pid > 0, "invalid side or parent")
+            if leg in ("entry", "flip_close"):
+                disposition = "flip" if leg == "flip_close" else "entered"
+                parent = pid
+                if a["reason"] == "fresh_signal_after_scheduled_exit":
+                    # The expiring parent's signal is reused at the shared open.
+                    disposition, parent = "blocked_expiring", pid - 1
+                direction = 1 if side == "sell" else -1
+                if leg == "flip_close":
+                    direction = -direction
+                self.signals[s].append((bar - 1, parent, direction, disposition))
+            key = s, pid
+            local = f"P{pid}-{LEGS[leg]}"
+            oid = f"{s}|{local}"
+            q = day["opens"][s]
+            ts = instant(q["ts_utc"]).isoformat()
+            px = q["ask" if side == "buy" else "bid"]
+            rate, source = fx(s, prev if s[3:] != "USD" else day)
+            mult = multiplier(s)
+            sign = 1 if side == "buy" else -1
+            realized = 0.0
+            if leg in ("exit", "flip_close"):
+                require(s in self.active and self.active[s][0] == pid, "parent missing or mismatched")
+                _, old, avg = self.active.pop(s)
+                require(old * sign < 0, "liquidation side")
+                qty = -old
+                realized = old * (px - avg) * mult * rate
+                p = self.parents[key]
+                p["total_return_usd"] += realized
+                due = p["entry_bar"] + 20
+                if leg == "flip_close":
+                    require(p["flip_execution_bar"] is None and p["entry_bar"] < bar < due, "invalid flip timing")
+                    p.update(flip_execution_bar=bar, realized_reversal_pnl_usd=realized)
+                else:
+                    self.check("scheduled_exit_bar", bar, due)
+                    if p["flip_execution_bar"] is not None:
+                        p["momentum_pnl_usd"] = realized
+                    p.update(state="CLOSED", final_status="CLOSED", exit_bar=bar, final_exit_bar=bar,
+                             closed_at_utc=ts, final_exit_ts_utc=ts)
+            else:
+                require(s not in self.active, "overlapping parent")
+                if equity is None:
+                    values = self.values(prev)
+                    equity = self.cash + sum(x[4] for x in values.values())
+                    capacity = max(0.0, equity - sum(abs(x[3]) for x in values.values()))
+                if leg == "entry":
+                    require(key not in self.parents, "duplicate parent")
+                    requested = equity / 28
+                else:
+                    p = self.parents[key]
+                    require(p["flip_execution_bar"] == bar and p["momentum_qty"] is None and
+                            (p["side"] == "long") == (sign < 0), "invalid momentum handover")
+                    requested = p["original_allocated_usd"] + p["realized_reversal_pnl_usd"]
+                target = min(capacity, requested)
+                if target <= 1e-9:
+                    self.match("accounting_incidents", (f"coord|{oid}|{bar}",), symbol=s, order_id=oid,
+                               fill_id=None, category="gross_exposure_cap", resolution_status="rejected",
+                               expected_json={"target_usd": requested},
+                               received_json={"remaining_gross_capacity": capacity})
+                    continue
+                qty = sign * target / (px * mult * rate)
+                capacity = max(0.0, capacity - abs(qty) * px * mult * rate)
+                self.active[s] = pid, qty, px
+                if leg == "entry":
+                    direction = "long" if qty > 0 else "short"
+                    self.parents[key] = dict(state="OPEN", final_status="OPEN", entry_bar=bar,
+                        original_entry_bar=bar, side=direction, original_direction=direction,
+                        original_allocated_usd=target, local_parent_id=pid, opened_at_utc=ts,
+                        original_entry_ts_utc=ts, total_return_usd=0.0, total_fees_usd=0.0,
+                        exit_bar=None, closed_at_utc=None, final_exit_bar=None, final_exit_ts_utc=None,
+                        original_scheduled_exit_bar=None, signal_bar=None, flip_decision_bar=None,
+                        flip_execution_bar=None, momentum_entry_bar=None, momentum_qty=None,
+                        realized_reversal_pnl_usd=None, momentum_pnl_usd=None)
+                else:
+                    p.update(momentum_entry_bar=bar, momentum_qty=abs(qty))
+            before = self.cash
+            self.cash += realized
+            self.realized += realized
+            self.pnl[s] += realized
+            self.last[s] = bar, px, rate
+            unreal = sum(x[4] for x in self.values(prev, (s, q)).values())
+            self.confirm(a, oid, local, ts, px, qty, source, rate, realized, before, unreal)
+        for s, (pid, _, _) in self.active.items():
+            require(bar < self.parents[s, pid]["entry_bar"] + 20, f"{s} overdue parent")
+        for p in self.parents.values():
+            require(p["flip_execution_bar"] != bar or p["momentum_entry_bar"] == bar, "missing momentum leg")
+
+
+    def confirm(self, a, oid, local, ts, px, qty, source, rate, realized, before, unreal):
+        s, pid, bar = a["symbol"], a["parent_id"], a["bar"]
+        fid = f"F|{oid}|{bar}"
+        event = f"E|{oid}|{fid}"
+        self.match("orders", (oid,), symbol=s, parent_id=pid, bar=bar, side=a["side"], qty=abs(qty),
+                   action=a["action"], status="CONFIRMED", confirmed_fill_id=fid, payload_json=None,
+                   local_order_id=None, local_parent_id=None, leg=None, execution_ts_utc=None,
+                   quote_to_usd_rate=None, fx_source_json=None)
+        auth = dict(account_run_id=self.run, order_id=oid, fill_id=fid, symbol=s, parent_id=pid,
+                    bar=bar, execution_ts_utc=ts, side=a["side"], qty=qty, price=px,
+                    multiplier=multiplier(s), quote_to_usd_rate=rate, fees_usd=0.0,
+                    fx_direction=source["direction"], fx_source_ts=source["source_date"],
+                    fx_source_price=source["source_price"], fx_source_symbol=source["source_symbol"])
+        meta = dict(leg=a["action"], reason=a["reason"], local_parent_id=pid, equity_status="complete",
+                    unrealized_usd_after=unreal)
+        equity = self.cash + unreal
+        row = self.match("fills", (fid,), **auth, event_identity=event, local_order_id=local,
+                         fx_source_json=source, realized_pnl_usd=realized, cash_after_usd=self.cash,
+                         equity_after_usd=equity, payload_json=dict(authoritative=auth, meta=meta))
+        self.match("processed_events", (event,), event_type="fill_applied", symbol=s,
+                   payload_json=dict(bar=bar, order_id=oid, fill_id=fid))
+        self.match("cash_ledger", (fid,), entry_type="fill_realized_pnl", symbol=s, order_id=oid,
+                   ts_utc=ts, event_identity=event, fees_usd=0.0, amount_usd=realized,
+                   realized_pnl_usd=realized, balance_after_usd=self.cash,
+                   payload_json=dict(cash_before=before, cash_after=self.cash, price=px, qty=qty,
+                                     side=a["side"], reason=a["reason"], fx_source=source, quote_to_usd_rate=rate))
+        self.fills.append(dict(fill_id=fid, execution_ts_utc=ts, leg=a["action"], expected_qty=qty,
+                               actual_qty=row["qty"], expected_price=px, actual_price=row["price"],
+                               fx_rate=rate, realized_usd=realized, expected_cash_usd=self.cash,
+                               actual_cash_usd=row["cash_after_usd"], expected_equity_usd=equity,
+                               actual_equity_usd=row["equity_after_usd"],
+                               error_usd=abs(equity - row["equity_after_usd"])))
+
+    def mark(self, day):
+        ts = day["close_ts"]
+        date = ts[:10]
+        self.context = date
+        gross = net = unreal = 0.0
+        for s, (mark, rate, source, exposure, pnl) in self.values(day).items():
+            _, qty, avg = self.active[s]
+            quote = day["closes"][s]
+            gross += abs(exposure)
+            net += exposure
+            unreal += pnl
+            details = dict(**quote, symbol=s, mark=mark, qty=qty, avg_entry_price=avg,
+                           multiplier=multiplier(s), gross_usd=abs(exposure), net_usd=exposure,
+                           unrealized_usd=pnl, quote_to_usd_rate=rate,
+                           fx=dict(**source, mode="mark", observation_ts=None, carried=False,
+                                   rate=rate, symbol=s, quote=s[3:]))
+            self.match("position_marks", (s, ts), **quote, symbol_bid=quote["bid"], symbol_ask=quote["ask"],
+                       mark_price=mark, liquidation_mark=mark, unrealized_pnl_usd=pnl,
+                       position_quantity=qty, avg_entry_price=avg, multiplier=multiplier(s),
+                       quote_currency=s[3:], quote_to_usd_rate=rate, fx_source_symbol=source["source_symbol"],
+                       fx_source_price=source["source_price"], fx_source_ts=date, instrument_obs_ts=ts,
+                       valuation_ts_utc=ts, valuation_purpose="daily_mark", payload_json=details)
+        equity = self.cash + unreal
+        self.peak = max(self.peak, equity)
+        dd = self.peak - equity
+        self.max_dd = max(self.max_dd, dd)
+        data = dict(drawdown_usd=dd, peak_equity_usd=self.peak, max_drawdown_usd=self.max_dd,
+                    gross_exposure_usd=gross, net_exposure_usd=net, n_positions=len(self.active))
+        actual = self.match("daily_equity", (date,), cash_usd=self.cash, equity_usd=equity,
+                            realized_pnl_usd=self.realized, unrealized_pnl_usd=unreal, created_at_utc=ts,
+                            payload_json=dict(**data, event_identity=None, valuation_purpose="daily_mark"))
+        self.daily.append(dict(trading_date=date, cash_usd=self.cash, unrealized_usd=unreal,
+                               expected_equity_usd=equity, actual_equity_usd=actual["equity_usd"],
+                               error_usd=abs(equity - actual["equity_usd"]), **data))
+
+    def finish(self):
+        for key, p in self.parents.items():
+            payload = {k: v for k, v in p.items() if k not in {
+                "entry_bar", "exit_bar", "side", "original_entry_bar", "original_entry_ts_utc",
+                "opened_at_utc", "closed_at_utc", "state", "final_status"}}
+            payload.update(initial_allocated_usd=p["original_allocated_usd"], fees_usd=0.0,
+                           realized_usd=p["total_return_usd"])
+            self.match("parent_trades", key, **p, payload_json=payload)
+        for s in self.symbols:
+            pid, qty, avg = self.active.get(s, (None, 0.0, 0.0))
+            side = ("long" if qty > 0 else "short") if qty else None
+            bar = len(self.daily) - 1
+            row = self.match("strategy_states", (s,), bar_index=bar)
+            saved = json.loads(row["state_json"])
+            st = saved["state"]
+            self.check("strategy_states.account_run_id", saved["account_run_id"], self.run)
+            ids = [f"{s}|bar_close|{i}|0" for i in range(bar + 1)]
+            require(st["processed_event_ids"] == ids, f"strategy_states.{s}.processed_event_ids mismatch")
+            signals = saved["outputs"]["signals"]
+            for i, parent, direction, disposition in self.signals[s]:
+                matches = [x for x in signals if x["signal_bar"] == i and x["symbol"] == s
+                           and x["signal_date"] == self.daily[i]["trading_date"]
+                           and x["parent"] == parent and x["sign"] == direction
+                           and x["disposition"] == disposition and x["regime_ok"]]
+                require(len(matches) == 1, f"strategy_states.{s} missing or duplicate {disposition} signal at {i}")
+            for signal in signals:
+                if signal["disposition"] in ("entered", "flip") and signal["signal_bar"] < bar:
+                    require((signal["signal_bar"], signal["parent"], signal["sign"], signal["disposition"])
+                            in self.signals[s], f"strategy_states.{s} missing intent at {signal['signal_bar']}")
+            expected = dict(symbol=s, position_qty=qty, position_side=side, current_parent_id=pid,
+                            last_processed_completed_bar=bar, actual_entry_price=avg if qty else None)
+            expected["last_processed_event_id"] = ids[-1]
+            entries = [(pid, p) for (sym, pid), p in self.parents.items() if sym == s]
+            if entries:
+                _, latest = entries[-1]
+                expected.update(original_signal_bar=latest["entry_bar"] - 1,
+                                original_signal_direction=1 if latest["side"] == "short" else -1,
+                                original_signal_timestamp=latest["opened_at_utc"])
+            if s in self.last:
+                last_bar, price, rate = self.last[s]
+                self.match("positions", (s,), quantity=qty, avg_entry_price=avg, side=side,
+                           multiplier=multiplier(s), fees_usd=0.0, realized_pnl_usd=self.pnl[s],
+                           payload_json=dict(last_quote_to_usd_rate=rate))
+                expected.update(last_fill_bar=last_bar, last_fill_price=price)
+            if qty:
+                p = self.parents[s, pid]
+                expected.update(scheduled_exit_bar=p["entry_bar"] + 20,
+                                state="MOMENTUM" if p["momentum_qty"] else "REVERSAL")
+            else:
+                expected.update(state="FLAT", scheduled_exit_bar=None, pending_actions=[])
+            for k, v in expected.items():
+                self.check(f"strategy_states.{s}.{k}", st[k], v)
+        self.match("account_config", ("account_state",), value_json=dict(
+            cash_usd=self.cash, initial_equity_usd=100000.0, n_instruments=28, realized_pnl_usd=self.realized,
+            fees_usd=0.0, peak_equity_usd=self.peak, max_drawdown_usd=self.max_dd))
+
+
+def verify(path, run="run1", output=None):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("BEGIN")
+        replay = Replay(conn, run)
+        try:
+            result = replay.verify()
+        except Unverifiable:
+            raise
+        except (ValueError, TypeError, KeyError, sqlite3.Error, ArithmeticError, IndexError) as exc:
+            raise ValueError(f"{replay.context}: {exc}") from exc
+        if output:
+            output.mkdir(parents=True, exist_ok=True)
+            write_csv(output / "daily_reconciliation.csv", replay.daily)
+            write_csv(output / "fill_reconciliation.csv", replay.fills)
+        return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, required=True)
+    parser.add_argument("--account-run-id", default="run1")
+    parser.add_argument("--output-dir", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        result = verify(args.db, args.account_run_id, args.output_dir)
+    except (ValueError, sqlite3.Error, OSError) as exc:
+        result = dict(status="UNVERIFIABLE" if isinstance(exc, Unverifiable) else "FAIL", diagnostic=str(exc))
+    report = json.dumps(result, indent=2, allow_nan=False)
+    if args.output_dir:
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        (args.output_dir / "verification_summary.json").write_text(report + "\n", encoding="utf-8")
+    print(report)
+    return {"PASS": 0, "FAIL": 1, "UNVERIFIABLE": 2}[result["status"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

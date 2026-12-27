@@ -1,7 +1,7 @@
 """Versioned SQLite migrations for paper trading (3C.1)."""
 from __future__ import annotations
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (1, "initial_3c1_schema", r"""
@@ -353,5 +353,16 @@ MIGRATIONS: list[tuple[int, str, str]] = [
     ALTER TABLE fills ADD COLUMN fx_source_price REAL;
     ALTER TABLE fills ADD COLUMN fx_source_ts TEXT;
     ALTER TABLE fills ADD COLUMN fx_direction TEXT;
+    """),
+    (4, "session_audit", r"""
+    CREATE TABLE session_inputs (
+        account_run_id TEXT NOT NULL REFERENCES account_runs(account_run_id),
+        trading_date TEXT NOT NULL,
+        bar INTEGER NOT NULL,
+        inputs_json TEXT NOT NULL,
+        checksum TEXT NOT NULL,
+        PRIMARY KEY(account_run_id, trading_date),
+        UNIQUE(account_run_id, bar)
+    );
     """),
 ]

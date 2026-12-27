@@ -579,7 +579,7 @@ class PortfolioAccount:
             raise
 
     def record_daily_valuation(self, *, date: str, marks: dict[str, dict[str, Any]], ts_utc: str | None = None,
-                               valuation_purpose: str = "daily_mark", event_identity: str | None = None) -> dict[str, Any]:
+                               audit_inputs=None, valuation_purpose: str = "daily_mark", event_identity: str | None = None) -> dict[str, Any]:
         before = self._snapshot_state()
         try:
             with transaction(self.conn):
@@ -607,6 +607,12 @@ class PortfolioAccount:
                                  "valuation_purpose": valuation_purpose, "event_identity": event_identity}, sort_keys=True),
                      ts_utc or utc_now()),
                 )
+                if audit_inputs is not None:
+                    import hashlib
+                    raw = json.dumps(audit_inputs, sort_keys=True, allow_nan=False)
+                    self.conn.execute("INSERT INTO session_inputs VALUES (?,?,?,?,?)",
+                                      (self.account_run_id, date, audit_inputs["bar"], raw,
+                                       hashlib.sha256(raw.encode()).hexdigest()))
                 for d in details:
                     fx = d.get("fx", {})
                     self.conn.execute(
@@ -617,7 +623,7 @@ class PortfolioAccount:
                         (self.account_run_id, d["symbol"], ts_utc or (date + "T00:00:00Z"), d["bid"], d["ask"], d["mark"], d["unrealized_usd"],
                          json.dumps(d, sort_keys=True),
                          d["bid"], d["ask"], d["mark"], d["qty"], d["avg_entry_price"], d["multiplier"], d["symbol"][3:], d["quote_to_usd_rate"],
-                         fx.get("source_symbol"), fx.get("source_price"), fx.get("source_date"), fx.get("observation_ts"),
+                         fx.get("source_symbol"), fx.get("source_price"), fx.get("source_date"), marks[d["symbol"]].get("instrument_obs_ts"),
                          ts_utc or utc_now(), valuation_purpose),
                     )
             return {"date": date, "cash_usd": self.cash_usd, "unrealized_usd": unreal, "equity_usd": equity,

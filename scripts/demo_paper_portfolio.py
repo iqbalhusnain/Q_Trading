@@ -339,7 +339,7 @@ def mtm_marks(bar: int, acct: PortfolioAccount) -> dict[str, Any]:
         if abs(pos.quantity) <= 0:
             continue
         row = BARS[sym][bar]
-        marks[sym] = {"bid": row["bid"], "ask": row["ask"]}
+        marks[sym] = {"bid": row["bid"], "ask": row["ask"], "instrument_obs_ts": DATES[bar] + "T23:59:59Z"}
     for src, series in FX_SOURCE_SERIES.items():
         market[src] = {DATES[i]: {"close": series[i]} for i in range(N_BARS)}
         market[src]["_dates"] = DATES
@@ -391,6 +391,7 @@ def run_scenario(db: Path, *, restart: bool = False, duplicate_events: bool = Fa
         fx_quotes, fx_sources, _ = decision_context(bar)
 
         # production event interface: quote observation -> pending canonical actions
+        opens = {}
         exec_quotes: dict[str, dict[str, Any]] = {}
         for sym in SYMBOLS:
             row = BARS[sym][bar]
@@ -400,6 +401,7 @@ def run_scenario(db: Path, *, restart: bool = False, duplicate_events: bool = Fa
                                  "source_price": 1.0, "direction": "identity"}}
             qbar = {"bar": bar, "open": row["open"], "bid": row["open_bid"], "ask": row["open_ask"],
                     "ts_utc": event_ts, "quote_ts_utc": event_ts}
+            opens[sym] = qbar
             out = coord.on_open(sym, qbar)
             if duplicate_events:
                 dup = coord.on_open(sym, qbar)
@@ -411,6 +413,8 @@ def run_scenario(db: Path, *, restart: bool = False, duplicate_events: bool = Fa
                   "quote_to_usd_rate": m["quote_to_usd_rate"], "fx_source": m["fx_source"]}
             for sym, m in all_decision_marks.items() if bar > 0
         }
+
+        audit = coord.session_inputs(opens=opens, market_marks=market_marks, fx_sources=fx_sources)
 
         # Controlled mid-flip restart: commit flip_close, restart before flip_open, then resume.
         # This uses production persistence/execution only; the "interruption" is orchestration
@@ -529,7 +533,11 @@ def run_scenario(db: Path, *, restart: bool = False, duplicate_events: bool = Fa
 
         # daily mark-to-market (no fills)
         mtm_ts = DATES[bar] + "T23:59:59Z"
-        coord.record_daily_valuation(date=DATES[bar], marks=mtm_marks(bar, acct), ts_utc=mtm_ts)
+        audit.update(bar=bar, close_ts=mtm_ts,
+                     closes={sym: {k: BARS[sym][bar][k] for k in ("bid", "ask")} for sym in SYMBOLS},
+                     fx_closes={src: series[bar] for src, series in FX_SOURCE_SERIES.items()})
+        coord.record_daily_valuation(date=DATES[bar], marks=mtm_marks(bar, acct), ts_utc=mtm_ts,
+                                     audit_inputs=audit)
         eod = ledger.marks(bar, decision=False)
         exp_eq, exp_gross, exp_unreal = ledger.equity_and_gross(eod)
         exp_net = sum(ind_net(p["qty"], eod[s]["mark"], p["mult"], eod[s]["quote_to_usd_rate"])
@@ -605,85 +613,73 @@ def run_scenario(db: Path, *, restart: bool = False, duplicate_events: bool = Fa
     }
 
 
-def extract_ledger(db: Path) -> dict[str, Any]:
+LEDGER_TABLES = {
+    "orders": "orders", "fills": "fills", "daily": "daily_equity", "marks": "position_marks",
+    "states": "strategy_states", "incidents": "accounting_incidents", "parents": "parent_trades",
+    **{t: t for t in ("account_runs", "account_config", "instruments", "cash_ledger", "positions",
+                      "processed_events", "session_inputs", "pending_actions", "signals",
+                      "market_observations", "fx_observations")},
+}
+
+
+def extract_ledger(db: Path, account_run_id: str = "run1") -> dict[str, Any]:
     import sqlite3
-    conn = sqlite3.connect(str(db))
-    conn.row_factory = sqlite3.Row
-    orders = [dict(r) for r in conn.execute("SELECT * FROM orders WHERE account_run_id='run1' ORDER BY rowid")]
-    fills = [dict(r) for r in conn.execute("SELECT * FROM fills WHERE account_run_id='run1' ORDER BY rowid")]
-    daily = [dict(r) for r in conn.execute("SELECT * FROM daily_equity WHERE account_run_id='run1' ORDER BY trading_date")]
-    marks = [dict(r) for r in conn.execute("SELECT * FROM position_marks WHERE account_run_id='run1' ORDER BY ts_utc,symbol")]
-    states = [dict(r) for r in conn.execute("SELECT symbol,state_json FROM strategy_states WHERE account_run_id='run1' ORDER BY symbol")]
-    incidents = [dict(r) for r in conn.execute("SELECT category,event_identity,symbol,resolution_status FROM accounting_incidents WHERE account_run_id='run1' ORDER BY rowid")]
-    parents = [dict(r) for r in conn.execute("SELECT * FROM parent_trades WHERE account_run_id='run1' ORDER BY symbol,parent_id")]
-    cfg = conn.execute("SELECT value_json FROM account_config WHERE account_run_id='run1' AND key='account_state'").fetchone()
-    conn.close()
-    return {"orders": orders, "fills": fills, "daily": daily, "marks": marks, "states": states,
-            "incidents": incidents, "parents": parents, "account_state": json.loads(cfg["value_json"])}
+    from contextlib import closing
+    result = {}
+    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        for section, table in LEDGER_TABLES.items():
+            if table == "session_inputs" and not conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='session_inputs'").fetchone():
+                result[section] = []  # pre-v4 database
+                continue
+            records = [dict(r) for r in conn.execute(
+                f"SELECT * FROM {table} WHERE account_run_id=? ORDER BY rowid", (account_run_id,))]
+            if section in ("states", "positions", "parents", "instruments"):
+                records.sort(key=lambda r: (r["symbol"], r.get("parent_id")))
+            result[section] = records
+    result["account_state"] = next((json.loads(r["value_json"]) for r in result["account_config"]
+                                    if r["key"] == "account_state"), None)
+    return result
 
 
 def compare_ledgers(a: dict[str, Any], b: dict[str, Any]) -> tuple[list[dict[str, Any]], float]:
-    rows: list[dict[str, Any]] = []
+    """Compare all deterministic columns, including provenance and serialized payloads."""
+    rows = []
     max_diff = 0.0
-    exact_fields = {
-        "orders": ("symbol", "side", "order_id", "local_order_id", "confirmed_fill_id",
-                   "execution_ts_utc", "status", "action", "parent_id", "bar"),
-        "fills": ("symbol", "side", "order_id", "local_order_id", "fill_id",
-                  "execution_ts_utc", "event_identity"),
-        "daily": ("trading_date",),
-        "marks": ("symbol", "ts_utc", "valuation_purpose"),
-    }
-    numeric_fields = {
-        "orders": ("qty",),
-        "fills": ("qty", "price", "realized_pnl_usd", "cash_after_usd", "equity_after_usd",
-                  "fees_usd", "multiplier", "quote_to_usd_rate", "bar", "parent_id"),
-        "daily": ("cash_usd", "equity_usd", "realized_pnl_usd", "unrealized_pnl_usd"),
-        "marks": ("symbol_bid", "symbol_ask", "mark_price", "liquidation_mark", "unrealized_pnl_usd",
-                  "position_quantity", "avg_entry_price", "multiplier", "quote_to_usd_rate"),
-    }
-    for section, fields in numeric_fields.items():
-        la, lb = a[section], b[section]
-        assert len(la) == len(lb), (section, len(la), len(lb))
-        for i, (ra, rb) in enumerate(zip(la, lb)):
-            for f in fields:
-                va, vb = float(ra[f] or 0.0), float(rb[f] or 0.0)
-                diff = abs(va - vb)
-                max_diff = max(max_diff, diff)
-                if diff > MAX_DISCREPANCY_USD:
-                    rows.append({"section": section, "row": i, "field": f,
-                                 "uninterrupted": va, "restart": vb, "discrepancy_usd": diff, "status": "FAIL"})
-            for f in exact_fields[section]:
-                if f not in ra or f not in rb or ra[f] != rb[f]:
-                    rows.append({"section": section, "row": i, "field": f,
-                                 "uninterrupted": ra.get(f, "<missing>"), "restart": rb.get(f, "<missing>"),
-                                 "discrepancy_usd": 0.0, "status": "FAIL"})
-    # JSON payload equality (parents/daily), excluding volatile wall-clock audit stamps
-    volatile = {"created_at_utc", "updated_at_utc", "confirmed_at_utc", "heartbeat_utc"}
-    def _strip_volatile(obj):
-        if isinstance(obj, dict):
-            return {k: _strip_volatile(v) for k, v in obj.items() if k not in volatile}
-        if isinstance(obj, list):
-            return [_strip_volatile(x) for x in obj]
-        return obj
-    for section in ("daily", "parents", "states", "account_state"):
-        sa = json.dumps(_strip_volatile(a[section]), sort_keys=True, default=str)
-        sb = json.dumps(_strip_volatile(b[section]), sort_keys=True, default=str)
-        if sa != sb:
-            rows.append({"section": section, "row": 0, "field": "payload",
-                         "uninterrupted": "json", "restart": "json",
-                         "discrepancy_usd": 0.0, "status": "FAIL"})
-    if [i["category"] for i in a["incidents"]] != [i["category"] for i in b["incidents"]]:
-        rows.append({"section": "incidents", "row": 0, "field": "categories",
-                     "uninterrupted": str([i["category"] for i in a["incidents"]]),
-                     "restart": str([i["category"] for i in b["incidents"]]),
-                     "discrepancy_usd": 0.0, "status": "FAIL"})
+
+    def fail(section, index, field, left, right, diff=0.0):
+        rows.append(dict(section=section, row=index, field=field, uninterrupted=left,
+                         restart=right, discrepancy_usd=diff, status="FAIL"))
+
+    for section in LEDGER_TABLES:
+        if section not in a or section not in b:
+            fail(section, 0, "missing_section", section in a, section in b)
+            continue
+        left, right = a[section], b[section]
+        if len(left) != len(right):
+            fail(section, 0, "row_count", len(left), len(right))
+        volatile = {"updated_at_utc", "confirmed_at_utc"}
+        if section != "daily":
+            volatile.add("created_at_utc")
+        for i, (ra, rb) in enumerate(zip(left, right)):
+            for field in sorted((ra.keys() | rb.keys()) - volatile):
+                x, y = ra.get(field), rb.get(field)
+                if field not in ra or field not in rb or x != y:
+                    diff = 0.0
+                    if field.endswith("_usd") and isinstance(x, (float, int)) and isinstance(y, (float, int)):
+                        diff = abs(x - y)
+                        max_diff = max(max_diff, diff)
+                    fail(section, i, field, x, y, diff)
+    if a.get("account_state") != b.get("account_state"):
+        fail("account_state", 0, "payload", a.get("account_state"), b.get("account_state"))
     if not rows:
-        rows.append({"section": "ALL", "row": 0, "field": "ledgers_identical",
-                     "uninterrupted": "OK", "restart": "OK", "discrepancy_usd": max_diff, "status": "PASS"})
+        rows.append(dict(section="ALL", row=0, field="ledgers_identical", uninterrupted="OK",
+                         restart="OK", discrepancy_usd=max_diff, status="PASS"))
     return rows, max_diff
 
 
-# ---------------- negative controls (Parts 1 & 2 via production coordinator) ----------------
 def run_quote_causality_controls() -> list[dict[str, Any]]:
     import tempfile
     rows: list[dict[str, Any]] = []

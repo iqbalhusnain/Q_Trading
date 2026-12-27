@@ -1,0 +1,295 @@
+case,exit_code,diagnostic,status
+account_runs.delete_one,1,"database: foreign_key_check ('cash_ledger', 1, 'account_runs', 0)",PASS
+account_runs.delete_all,1,"database: foreign_key_check ('cash_ledger', 1, 'account_runs', 0)",PASS
+account_runs.initial_equity_usd,1,"database: account_runs().initial_equity_usd: expected 100000.0, found 123456.125",PASS
+account_config.delete_one,1,"final state: account_config('account_state',): missing record",PASS
+account_config.delete_all,1,"final state: account_config('account_state',): missing record",PASS
+account_config.key,1,"final state: account_config('account_state',): missing record",PASS
+account_config.value_json.cash_usd,1,"final state: account_config('account_state',).value_json.cash_usd: invalid number 'altered'",PASS
+account_config.value_json.fees_usd,1,"final state: account_config('account_state',).value_json.fees_usd: invalid number 'altered'",PASS
+account_config.value_json.initial_equity_usd,1,"final state: account_config('account_state',).value_json.initial_equity_usd: invalid number 'altered'",PASS
+account_config.value_json.max_drawdown_usd,1,"final state: account_config('account_state',).value_json.max_drawdown_usd: invalid number 'altered'",PASS
+account_config.value_json.n_instruments,1,"final state: account_config('account_state',).value_json.n_instruments: invalid number 'altered'",PASS
+account_config.value_json.peak_equity_usd,1,"final state: account_config('account_state',).value_json.peak_equity_usd: invalid number 'altered'",PASS
+account_config.value_json.realized_pnl_usd,1,"final state: account_config('account_state',).value_json.realized_pnl_usd: invalid number 'altered'",PASS
+instruments.delete_one,1,"database: foreign_key_check ('orders', 2, 'instruments', 0)",PASS
+instruments.delete_all,1,"database: foreign_key_check ('orders', 1, 'instruments', 0)",PASS
+instruments.symbol,1,"database: foreign_key_check ('orders', 2, 'instruments', 0)",PASS
+instruments.currency,1,"database: instruments('EURUSD',).currency: expected None, found 'altered'",PASS
+instruments.quote_currency,1,"database: instruments('EURUSD',).quote_currency: expected None, found 'altered'",PASS
+instruments.contract_multiplier,1,"database: instruments('EURUSD',).contract_multiplier: expected 1.0, found 123456.125",PASS
+instruments.active,1,"database: instruments('EURUSD',).active: expected 1, found 0",PASS
+strategy_states.delete_one,1,"final state: strategy_states('EURUSD',): missing record",PASS
+strategy_states.delete_all,1,"final state: strategy_states('EURCHF',): missing record",PASS
+strategy_states.symbol,1,"database: foreign_key_check ('strategy_states', 25931, 'instruments', 0)",PASS
+strategy_states.bar_index,1,"final state: strategy_states('EURUSD',).bar_index: expected 859, found 123456.125",PASS
+strategy_states.state_json.state.position_qty,1,final state: strategy_states.EURUSD.position_qty: invalid number 'altered',PASS
+strategy_states.state_json.state.current_parent_id,1,"final state: strategy_states.EURUSD.current_parent_id: expected None, found 'altered'",PASS
+strategy_states.state_json.state.position_side,1,"final state: strategy_states.EURUSD.position_side: expected None, found 'altered'",PASS
+strategy_states.state_json.state.scheduled_exit_bar,1,"final state: strategy_states.EURUSD.scheduled_exit_bar: expected None, found 'altered'",PASS
+strategy_states.state_json.state.state,1,"final state: strategy_states.EURUSD.state: expected 'FLAT', found 'altered'",PASS
+strategy_states.state_json.state.actual_entry_price,1,"final state: strategy_states.EURUSD.actual_entry_price: expected None, found 'altered'",PASS
+strategy_states.state_json.state.last_fill_price,1,final state: strategy_states.EURUSD.last_fill_price: invalid number 'altered',PASS
+strategy_states.state_json.state.last_fill_bar,1,final state: strategy_states.EURUSD.last_fill_bar: invalid number 'altered',PASS
+strategy_states.state_json.state.pending_actions,1,"final state: strategy_states.EURUSD.pending_actions: expected [], found 'altered'",PASS
+strategy_states.state_json.state.last_processed_completed_bar,1,final state: strategy_states.EURUSD.last_processed_completed_bar: invalid number 'altered',PASS
+strategy_states.state_json.state.processed_event_ids,1,final state: strategy_states.EURUSD.processed_event_ids mismatch,PASS
+strategy_states.state_json.state.original_signal_bar,1,final state: strategy_states.EURUSD.original_signal_bar: invalid number 'altered',PASS
+strategy_states.state_json.state.original_signal_timestamp,1,"final state: strategy_states.EURUSD.original_signal_timestamp: expected '2023-01-22T00:00:00+00:00', found 'altered'",PASS
+strategy_states.state_json.state.original_signal_direction,1,final state: strategy_states.EURUSD.original_signal_direction: invalid number 'altered',PASS
+strategy_states.state_json.state.last_processed_event_id,1,"final state: strategy_states.EURUSD.last_processed_event_id: expected 'EURUSD|bar_close|859|0', found 'altered'",PASS
+orders.delete_one,1,"database: foreign_key_check ('fills', 1, 'orders', 1)",PASS
+orders.delete_all,1,"database: foreign_key_check ('fills', 1, 'orders', 1)",PASS
+orders.order_id,1,"database: foreign_key_check ('fills', 1, 'orders', 1)",PASS
+orders.symbol,1,"database: foreign_key_check ('orders', 1, 'instruments', 0)",PASS
+orders.side,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).side: expected 'sell', found 'buy'",PASS
+orders.qty,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).qty: expected 3453.4405785710755, found 123456.125",PASS
+orders.bar,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).bar: expected 601, found 123456.125",PASS
+orders.parent_id,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).parent_id: expected 1, found 123456.125",PASS
+orders.action,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).action: expected 'entry', found 'altered'",PASS
+orders.status,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).status: expected 'CONFIRMED', found 'CANCELLED'",PASS
+orders.confirmed_fill_id,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).confirmed_fill_id: expected 'F|EURCHF|P1-E|601', found 'altered'",PASS
+orders.payload_json,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).payload_json: expected None, found 'altered'",PASS
+orders.local_order_id,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).local_order_id: expected None, found 'altered'",PASS
+orders.local_parent_id,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).local_parent_id: expected None, found 123456.125",PASS
+orders.leg,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).leg: expected None, found 'altered'",PASS
+orders.execution_ts_utc,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).execution_ts_utc: expected None, found 'altered'",PASS
+orders.quote_to_usd_rate,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).quote_to_usd_rate: expected None, found 123456.125",PASS
+orders.fx_source_json,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).fx_source_json: expected None, found 'altered'",PASS
+fills.delete_one,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',): missing record",PASS
+fills.delete_all,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',): missing record",PASS
+fills.symbol,1,"database: foreign_key_check ('fills', 1, 'instruments', 0)",PASS
+fills.parent_id,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).parent_id: expected 1, found 123456.125",PASS
+fills.order_id,1,"database: foreign_key_check ('fills', 1, 'orders', 1)",PASS
+fills.fill_id,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',): missing record",PASS
+fills.bar,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).bar: expected 601, found 123456.125",PASS
+fills.side,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).side: expected 'sell', found 'buy'",PASS
+fills.qty,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).qty: expected -3453.4405785710755, found 123456.125",PASS
+fills.price,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).price: expected 0.9299384055477816, found 123456.125",PASS
+fills.event_identity,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).event_identity: expected 'E|EURCHF|P1-E|F|EURCHF|P1-E|601', found 'altered'",PASS
+fills.payload_json.authoritative,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative: expected object",PASS
+fills.payload_json.meta,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.meta: expected object",PASS
+fills.payload_json.authoritative.account_run_id,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.account_run_id: expected 'run1', found 'altered'",PASS
+fills.payload_json.authoritative.bar,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.bar: invalid number 'altered'",PASS
+fills.payload_json.authoritative.execution_ts_utc,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.execution_ts_utc: expected '2022-08-25T00:00:00+00:00', found 'altered'",PASS
+fills.payload_json.authoritative.fees_usd,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.fees_usd: invalid number 'altered'",PASS
+fills.payload_json.authoritative.fill_id,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.fill_id: expected 'F|EURCHF|P1-E|601', found 'altered'",PASS
+fills.payload_json.authoritative.fx_direction,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.fx_direction: expected 'inverse', found 'altered'",PASS
+fills.payload_json.authoritative.fx_source_price,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.fx_source_price: invalid number 'altered'",PASS
+fills.payload_json.authoritative.fx_source_symbol,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.fx_source_symbol: expected 'USDCHF', found 'altered'",PASS
+fills.payload_json.authoritative.fx_source_ts,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.fx_source_ts: expected '2022-08-24', found 'altered'",PASS
+fills.payload_json.authoritative.multiplier,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.multiplier: invalid number 'altered'",PASS
+fills.payload_json.authoritative.order_id,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.order_id: expected 'EURCHF|P1-E', found 'altered'",PASS
+fills.payload_json.authoritative.parent_id,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.parent_id: invalid number 'altered'",PASS
+fills.payload_json.authoritative.price,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.price: invalid number 'altered'",PASS
+fills.payload_json.authoritative.qty,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.qty: invalid number 'altered'",PASS
+fills.payload_json.authoritative.quote_to_usd_rate,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.quote_to_usd_rate: invalid number 'altered'",PASS
+fills.payload_json.authoritative.side,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.side: expected 'sell', found 'altered'",PASS
+fills.payload_json.authoritative.symbol,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.authoritative.symbol: expected 'EURCHF', found 'altered'",PASS
+fills.payload_json.meta.equity_status,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.meta.equity_status: expected 'complete', found 'altered'",PASS
+fills.payload_json.meta.leg,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.meta.leg: expected 'entry', found 'altered'",PASS
+fills.payload_json.meta.local_parent_id,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.meta.local_parent_id: invalid number 'altered'",PASS
+fills.payload_json.meta.reason,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.meta.reason: expected 'fresh_signal', found 'altered'",PASS
+fills.payload_json.meta.unrealized_usd_after,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).payload_json.meta.unrealized_usd_after: invalid number 'altered'",PASS
+fills.local_order_id,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).local_order_id: expected 'P1-E', found 'altered'",PASS
+fills.execution_ts_utc,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).execution_ts_utc: expected '2022-08-25T00:00:00+00:00', found 'altered'",PASS
+fills.fees_usd,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fees_usd: expected 0.0, found 123456.125",PASS
+fills.multiplier,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).multiplier: expected 1.0, found 123456.125",PASS
+fills.quote_to_usd_rate,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).quote_to_usd_rate: expected 1.1120794022531135, found 123456.125",PASS
+fills.realized_pnl_usd,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).realized_pnl_usd: expected 0.0, found 123456.125",PASS
+fills.cash_after_usd,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).cash_after_usd: expected 100000.0, found 123456.125",PASS
+fills.equity_after_usd,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).equity_after_usd: expected 99998.46379994627, found 123456.125",PASS
+fills.fx_source_json.direction,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_json.direction: expected 'inverse', found 'altered'",PASS
+fills.fx_source_json.source_date,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_json.source_date: expected '2022-08-24', found 'altered'",PASS
+fills.fx_source_json.source_price,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_json.source_price: invalid number 'altered'",PASS
+fills.fx_source_json.source_symbol,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_json.source_symbol: expected 'USDCHF', found 'altered'",PASS
+fills.fx_source_symbol,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_symbol: expected 'USDCHF', found 'altered'",PASS
+fills.fx_source_price,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_price: expected 0.8992163670813104, found 123456.125",PASS
+fills.fx_source_ts,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_ts: expected '2022-08-24', found 'altered'",PASS
+fills.fx_direction,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_direction: expected 'inverse', found 'altered'",PASS
+cash_ledger.delete_one,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',): missing record",PASS
+cash_ledger.delete_all,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',): missing record",PASS
+cash_ledger.ts_utc,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).ts_utc: expected '2022-08-25T00:00:00+00:00', found 'altered'",PASS
+cash_ledger.entry_type,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).entry_type: expected 'fill_realized_pnl', found 'altered'",PASS
+cash_ledger.amount_usd,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).amount_usd: expected 0.0, found 123456.125",PASS
+cash_ledger.symbol,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).symbol: expected 'EURCHF', found 'altered'",PASS
+cash_ledger.order_id,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).order_id: expected 'EURCHF|P1-E', found 'altered'",PASS
+cash_ledger.fill_id,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',): missing record",PASS
+cash_ledger.payload_json.cash_after,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.cash_after: invalid number 'altered'",PASS
+cash_ledger.payload_json.cash_before,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.cash_before: invalid number 'altered'",PASS
+cash_ledger.payload_json.fx_source,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.fx_source: expected object",PASS
+cash_ledger.payload_json.price,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.price: invalid number 'altered'",PASS
+cash_ledger.payload_json.qty,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.qty: invalid number 'altered'",PASS
+cash_ledger.payload_json.quote_to_usd_rate,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.quote_to_usd_rate: invalid number 'altered'",PASS
+cash_ledger.payload_json.reason,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.reason: expected 'fresh_signal', found 'altered'",PASS
+cash_ledger.payload_json.side,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.side: expected 'sell', found 'altered'",PASS
+cash_ledger.payload_json.fx_source.direction,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.fx_source.direction: expected 'inverse', found 'altered'",PASS
+cash_ledger.payload_json.fx_source.source_date,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.fx_source.source_date: expected '2022-08-24', found 'altered'",PASS
+cash_ledger.payload_json.fx_source.source_price,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.fx_source.source_price: invalid number 'altered'",PASS
+cash_ledger.payload_json.fx_source.source_symbol,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).payload_json.fx_source.source_symbol: expected 'USDCHF', found 'altered'",PASS
+cash_ledger.event_identity,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).event_identity: expected 'E|EURCHF|P1-E|F|EURCHF|P1-E|601', found 'altered'",PASS
+cash_ledger.realized_pnl_usd,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).realized_pnl_usd: expected 0.0, found 123456.125",PASS
+cash_ledger.fees_usd,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).fees_usd: expected 0.0, found 123456.125",PASS
+cash_ledger.balance_after_usd,1,"bar 601 EURCHF P1 entry: cash_ledger('F|EURCHF|P1-E|601',).balance_after_usd: expected 100000.0, found 123456.125",PASS
+processed_events.delete_one,1,"bar 601 EURCHF P1 entry: processed_events('E|EURCHF|P1-E|F|EURCHF|P1-E|601',): missing record",PASS
+processed_events.delete_all,1,"bar 601 EURCHF P1 entry: processed_events('E|EURCHF|P1-E|F|EURCHF|P1-E|601',): missing record",PASS
+processed_events.event_identity,1,"bar 601 EURCHF P1 entry: processed_events('E|EURCHF|P1-E|F|EURCHF|P1-E|601',): missing record",PASS
+processed_events.event_type,1,"bar 601 EURCHF P1 entry: processed_events('E|EURCHF|P1-E|F|EURCHF|P1-E|601',).event_type: expected 'fill_applied', found 'altered'",PASS
+processed_events.symbol,1,"bar 601 EURCHF P1 entry: processed_events('E|EURCHF|P1-E|F|EURCHF|P1-E|601',).symbol: expected 'EURCHF', found 'altered'",PASS
+processed_events.payload_json.bar,1,"bar 601 EURCHF P1 entry: processed_events('E|EURCHF|P1-E|F|EURCHF|P1-E|601',).payload_json.bar: invalid number 'altered'",PASS
+processed_events.payload_json.fill_id,1,"bar 601 EURCHF P1 entry: processed_events('E|EURCHF|P1-E|F|EURCHF|P1-E|601',).payload_json.fill_id: expected 'F|EURCHF|P1-E|601', found 'altered'",PASS
+processed_events.payload_json.order_id,1,"bar 601 EURCHF P1 entry: processed_events('E|EURCHF|P1-E|F|EURCHF|P1-E|601',).payload_json.order_id: expected 'EURCHF|P1-E', found 'altered'",PASS
+positions.delete_one,1,"final state: positions('XAUUSD',): missing record",PASS
+positions.delete_all,1,"final state: positions('AUDCAD',): missing record",PASS
+positions.symbol,1,"database: foreign_key_check ('positions', 15, 'instruments', 0)",PASS
+positions.quantity,1,"final state: positions('XAUUSD',).quantity: expected 0.0, found 123456.125",PASS
+positions.avg_entry_price,1,"final state: positions('XAUUSD',).avg_entry_price: expected 0.0, found 123456.125",PASS
+positions.payload_json.last_quote_to_usd_rate,1,"final state: positions('XAUUSD',).payload_json.last_quote_to_usd_rate: invalid number 'altered'",PASS
+positions.side,1,"final state: positions('XAUUSD',).side: expected None, found 'altered'",PASS
+positions.realized_pnl_usd,1,"final state: positions('XAUUSD',).realized_pnl_usd: expected 157.3330020662708, found 123456.125",PASS
+positions.fees_usd,1,"final state: positions('XAUUSD',).fees_usd: expected 0.0, found 123456.125",PASS
+positions.multiplier,1,"final state: positions('XAUUSD',).multiplier: expected 100.0, found 123456.125",PASS
+parent_trades.delete_one,1,"final state: parent_trades('EURCHF', 1): missing record",PASS
+parent_trades.delete_all,1,"final state: parent_trades('EURCHF', 1): missing record",PASS
+parent_trades.symbol,1,"database: foreign_key_check ('parent_trades', 4, 'instruments', 0)",PASS
+parent_trades.parent_id,1,"final state: parent_trades('EURCHF', 1): missing record",PASS
+parent_trades.state,1,"final state: parent_trades('EURCHF', 1).state: expected 'CLOSED', found 'altered'",PASS
+parent_trades.entry_bar,1,"final state: parent_trades('EURCHF', 1).entry_bar: expected 601, found 123456.125",PASS
+parent_trades.exit_bar,1,"final state: parent_trades('EURCHF', 1).exit_bar: expected 621, found 123456.125",PASS
+parent_trades.side,1,"final state: parent_trades('EURCHF', 1).side: expected 'short', found 'altered'",PASS
+parent_trades.payload_json.fees_usd,1,"final state: parent_trades('EURCHF', 1).payload_json.fees_usd: invalid number 'altered'",PASS
+parent_trades.payload_json.final_exit_bar,1,"final state: parent_trades('EURCHF', 1).payload_json.final_exit_bar: invalid number 'altered'",PASS
+parent_trades.payload_json.final_exit_ts_utc,1,"final state: parent_trades('EURCHF', 1).payload_json.final_exit_ts_utc: expected '2022-09-14T00:00:00+00:00', found 'altered'",PASS
+parent_trades.payload_json.flip_decision_bar,1,"final state: parent_trades('EURCHF', 1).payload_json.flip_decision_bar: expected None, found 'altered'",PASS
+parent_trades.payload_json.flip_execution_bar,1,"final state: parent_trades('EURCHF', 1).payload_json.flip_execution_bar: expected None, found 'altered'",PASS
+parent_trades.payload_json.initial_allocated_usd,1,"final state: parent_trades('EURCHF', 1).payload_json.initial_allocated_usd: invalid number 'altered'",PASS
+parent_trades.payload_json.local_parent_id,1,"final state: parent_trades('EURCHF', 1).payload_json.local_parent_id: invalid number 'altered'",PASS
+parent_trades.payload_json.momentum_entry_bar,1,"final state: parent_trades('EURCHF', 1).payload_json.momentum_entry_bar: expected None, found 'altered'",PASS
+parent_trades.payload_json.momentum_pnl_usd,1,"final state: parent_trades('EURCHF', 1).payload_json.momentum_pnl_usd: expected None, found 'altered'",PASS
+parent_trades.payload_json.momentum_qty,1,"final state: parent_trades('EURCHF', 1).payload_json.momentum_qty: expected None, found 'altered'",PASS
+parent_trades.payload_json.original_allocated_usd,1,"final state: parent_trades('EURCHF', 1).payload_json.original_allocated_usd: invalid number 'altered'",PASS
+parent_trades.payload_json.original_direction,1,"final state: parent_trades('EURCHF', 1).payload_json.original_direction: expected 'short', found 'altered'",PASS
+parent_trades.payload_json.original_scheduled_exit_bar,1,"final state: parent_trades('EURCHF', 1).payload_json.original_scheduled_exit_bar: expected None, found 'altered'",PASS
+parent_trades.payload_json.realized_reversal_pnl_usd,1,"final state: parent_trades('EURCHF', 1).payload_json.realized_reversal_pnl_usd: expected None, found 'altered'",PASS
+parent_trades.payload_json.realized_usd,1,"final state: parent_trades('EURCHF', 1).payload_json.realized_usd: invalid number 'altered'",PASS
+parent_trades.payload_json.signal_bar,1,"final state: parent_trades('EURCHF', 1).payload_json.signal_bar: expected None, found 'altered'",PASS
+parent_trades.payload_json.total_fees_usd,1,"final state: parent_trades('EURCHF', 1).payload_json.total_fees_usd: invalid number 'altered'",PASS
+parent_trades.payload_json.total_return_usd,1,"final state: parent_trades('EURCHF', 1).payload_json.total_return_usd: invalid number 'altered'",PASS
+parent_trades.local_parent_id,1,"final state: parent_trades('EURCHF', 1).local_parent_id: expected 1, found 123456.125",PASS
+parent_trades.opened_at_utc,1,"final state: parent_trades('EURCHF', 1).opened_at_utc: expected '2022-08-25T00:00:00+00:00', found 'altered'",PASS
+parent_trades.closed_at_utc,1,"final state: parent_trades('EURCHF', 1).closed_at_utc: expected '2022-09-14T00:00:00+00:00', found 'altered'",PASS
+parent_trades.original_direction,1,"final state: parent_trades('EURCHF', 1).original_direction: expected 'short', found 'altered'",PASS
+parent_trades.original_entry_bar,1,"final state: parent_trades('EURCHF', 1).original_entry_bar: expected 601, found 123456.125",PASS
+parent_trades.original_entry_ts_utc,1,"final state: parent_trades('EURCHF', 1).original_entry_ts_utc: expected '2022-08-25T00:00:00+00:00', found 'altered'",PASS
+parent_trades.original_allocated_usd,1,"final state: parent_trades('EURCHF', 1).original_allocated_usd: expected 3571.4285714285716, found 123456.125",PASS
+parent_trades.original_scheduled_exit_bar,1,"final state: parent_trades('EURCHF', 1).original_scheduled_exit_bar: expected None, found 123456.125",PASS
+parent_trades.signal_bar,1,"final state: parent_trades('EURCHF', 1).signal_bar: expected None, found 123456.125",PASS
+parent_trades.flip_decision_bar,1,"final state: parent_trades('EURCHF', 1).flip_decision_bar: expected None, found 123456.125",PASS
+parent_trades.flip_execution_bar,1,"final state: parent_trades('EURCHF', 1).flip_execution_bar: expected None, found 123456.125",PASS
+parent_trades.momentum_entry_bar,1,"final state: parent_trades('EURCHF', 1).momentum_entry_bar: expected None, found 123456.125",PASS
+parent_trades.momentum_qty,1,"final state: parent_trades('EURCHF', 1).momentum_qty: expected None, found 123456.125",PASS
+parent_trades.realized_reversal_pnl_usd,1,"final state: parent_trades('EURCHF', 1).realized_reversal_pnl_usd: expected None, found 123456.125",PASS
+parent_trades.momentum_pnl_usd,1,"final state: parent_trades('EURCHF', 1).momentum_pnl_usd: expected None, found 123456.125",PASS
+parent_trades.total_fees_usd,1,"final state: parent_trades('EURCHF', 1).total_fees_usd: expected 0.0, found 123456.125",PASS
+parent_trades.final_exit_bar,1,"final state: parent_trades('EURCHF', 1).final_exit_bar: expected 621, found 123456.125",PASS
+parent_trades.final_exit_ts_utc,1,"final state: parent_trades('EURCHF', 1).final_exit_ts_utc: expected '2022-09-14T00:00:00+00:00', found 'altered'",PASS
+parent_trades.final_status,1,"final state: parent_trades('EURCHF', 1).final_status: expected 'CLOSED', found 'altered'",PASS
+parent_trades.total_return_usd,1,"final state: parent_trades('EURCHF', 1).total_return_usd: expected -77.37303660032096, found 123456.125",PASS
+daily_equity.delete_one,1,"2021-01-01: daily_equity('2021-01-01',): missing record",PASS
+daily_equity.delete_all,1,"2021-01-01: daily_equity('2021-01-01',): missing record",PASS
+daily_equity.trading_date,1,"2021-01-01: daily_equity('2021-01-01',): missing record",PASS
+daily_equity.cash_usd,1,"2021-01-01: daily_equity('2021-01-01',).cash_usd: expected 100000.0, found 123456.125",PASS
+daily_equity.equity_usd,1,"2021-01-01: daily_equity('2021-01-01',).equity_usd: expected 100000.0, found 123456.125",PASS
+daily_equity.realized_pnl_usd,1,"2021-01-01: daily_equity('2021-01-01',).realized_pnl_usd: expected 0.0, found 123456.125",PASS
+daily_equity.unrealized_pnl_usd,1,"2021-01-01: daily_equity('2021-01-01',).unrealized_pnl_usd: expected 0.0, found 123456.125",PASS
+daily_equity.payload_json.drawdown_usd,1,"2021-01-01: daily_equity('2021-01-01',).payload_json.drawdown_usd: invalid number 'altered'",PASS
+daily_equity.payload_json.event_identity,1,"2021-01-01: daily_equity('2021-01-01',).payload_json.event_identity: expected None, found 'altered'",PASS
+daily_equity.payload_json.gross_exposure_usd,1,"2021-01-01: daily_equity('2021-01-01',).payload_json.gross_exposure_usd: invalid number 'altered'",PASS
+daily_equity.payload_json.max_drawdown_usd,1,"2021-01-01: daily_equity('2021-01-01',).payload_json.max_drawdown_usd: invalid number 'altered'",PASS
+daily_equity.payload_json.n_positions,1,"2021-01-01: daily_equity('2021-01-01',).payload_json.n_positions: invalid number 'altered'",PASS
+daily_equity.payload_json.net_exposure_usd,1,"2021-01-01: daily_equity('2021-01-01',).payload_json.net_exposure_usd: invalid number 'altered'",PASS
+daily_equity.payload_json.peak_equity_usd,1,"2021-01-01: daily_equity('2021-01-01',).payload_json.peak_equity_usd: invalid number 'altered'",PASS
+daily_equity.payload_json.valuation_purpose,1,"2021-01-01: daily_equity('2021-01-01',).payload_json.valuation_purpose: expected 'daily_mark', found 'altered'",PASS
+daily_equity.created_at_utc,1,"2021-01-01: daily_equity('2021-01-01',).created_at_utc: expected '2021-01-01T23:59:59Z', found 'altered'",PASS
+position_marks.delete_one,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z'): missing record",PASS
+position_marks.delete_all,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z'): missing record",PASS
+position_marks.symbol,1,"database: foreign_key_check ('position_marks', 1, 'instruments', 0)",PASS
+position_marks.ts_utc,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z'): missing record",PASS
+position_marks.bid,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').bid: expected 0.9384631025399588, found 123456.125",PASS
+position_marks.ask,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').ask: expected 0.9388631025399587, found 123456.125",PASS
+position_marks.mark_price,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').mark_price: expected 0.9388631025399587, found 123456.125",PASS
+position_marks.unrealized_pnl_usd,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').unrealized_pnl_usd: expected -34.275419888923686, found 123456.125",PASS
+position_marks.payload_json.ask,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.ask: invalid number 'altered'",PASS
+position_marks.payload_json.avg_entry_price,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.avg_entry_price: invalid number 'altered'",PASS
+position_marks.payload_json.bid,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.bid: invalid number 'altered'",PASS
+position_marks.payload_json.fx,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx: expected object",PASS
+position_marks.payload_json.gross_usd,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.gross_usd: invalid number 'altered'",PASS
+position_marks.payload_json.mark,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.mark: invalid number 'altered'",PASS
+position_marks.payload_json.multiplier,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.multiplier: invalid number 'altered'",PASS
+position_marks.payload_json.net_usd,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.net_usd: invalid number 'altered'",PASS
+position_marks.payload_json.qty,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.qty: invalid number 'altered'",PASS
+position_marks.payload_json.quote_to_usd_rate,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.quote_to_usd_rate: invalid number 'altered'",PASS
+position_marks.payload_json.symbol,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.symbol: expected 'EURCHF', found 'altered'",PASS
+position_marks.payload_json.unrealized_usd,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.unrealized_usd: invalid number 'altered'",PASS
+position_marks.payload_json.fx.carried,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.carried: expected False, found 'altered'",PASS
+position_marks.payload_json.fx.direction,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.direction: expected 'inverse', found 'altered'",PASS
+position_marks.payload_json.fx.mode,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.mode: expected 'mark', found 'altered'",PASS
+position_marks.payload_json.fx.observation_ts,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.observation_ts: expected None, found 'altered'",PASS
+position_marks.payload_json.fx.quote,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.quote: expected 'CHF', found 'altered'",PASS
+position_marks.payload_json.fx.rate,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.rate: invalid number 'altered'",PASS
+position_marks.payload_json.fx.source_date,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.source_date: expected '2022-08-25', found 'altered'",PASS
+position_marks.payload_json.fx.source_price,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.source_price: invalid number 'altered'",PASS
+position_marks.payload_json.fx.source_symbol,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.source_symbol: expected 'USDCHF', found 'altered'",PASS
+position_marks.payload_json.fx.symbol,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').payload_json.fx.symbol: expected 'EURCHF', found 'altered'",PASS
+position_marks.symbol_bid,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').symbol_bid: expected 0.9384631025399588, found 123456.125",PASS
+position_marks.symbol_ask,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').symbol_ask: expected 0.9388631025399587, found 123456.125",PASS
+position_marks.liquidation_mark,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').liquidation_mark: expected 0.9388631025399587, found 123456.125",PASS
+position_marks.position_quantity,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').position_quantity: expected -3453.4405785710755, found 123456.125",PASS
+position_marks.avg_entry_price,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').avg_entry_price: expected 0.9299384055477816, found 123456.125",PASS
+position_marks.multiplier,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').multiplier: expected 1.0, found 123456.125",PASS
+position_marks.quote_currency,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').quote_currency: expected 'CHF', found 'altered'",PASS
+position_marks.quote_to_usd_rate,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').quote_to_usd_rate: expected 1.1120832921958366, found 123456.125",PASS
+position_marks.fx_source_symbol,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').fx_source_symbol: expected 'USDCHF', found 'altered'",PASS
+position_marks.fx_source_price,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').fx_source_price: expected 0.8992132217232351, found 123456.125",PASS
+position_marks.fx_source_ts,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').fx_source_ts: expected '2022-08-25', found 'altered'",PASS
+position_marks.instrument_obs_ts,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').instrument_obs_ts: expected '2022-08-25T23:59:59Z', found 'altered'",PASS
+position_marks.valuation_ts_utc,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').valuation_ts_utc: expected '2022-08-25T23:59:59Z', found 'altered'",PASS
+position_marks.valuation_purpose,1,"2022-08-25: position_marks('EURCHF', '2022-08-25T23:59:59Z').valuation_purpose: expected 'daily_mark', found 'altered'",PASS
+accounting_incidents.delete_one,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',): missing record",PASS
+accounting_incidents.delete_all,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',): missing record",PASS
+accounting_incidents.event_identity,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',): missing record",PASS
+accounting_incidents.symbol,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',).symbol: expected 'AUDCAD', found 'altered'",PASS
+accounting_incidents.order_id,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',).order_id: expected 'AUDCAD|P1-E', found 'altered'",PASS
+accounting_incidents.fill_id,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',).fill_id: expected None, found 'altered'",PASS
+accounting_incidents.category,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',).category: expected 'gross_exposure_cap', found 'altered'",PASS
+accounting_incidents.expected_json.target_usd,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',).expected_json.target_usd: invalid number 'altered'",PASS
+accounting_incidents.received_json.remaining_gross_capacity,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',).received_json.remaining_gross_capacity: invalid number 'altered'",PASS
+accounting_incidents.resolution_status,1,"bar 611 AUDCAD P1 entry: accounting_incidents('coord|AUDCAD|P1-E|611',).resolution_status: expected 'rejected', found 'altered'",PASS
+session_inputs.delete_one,1,session_inputs bar 0: missing session_inputs bar 0,PASS
+session_inputs.delete_all,2,"session_inputs missing: cannot reconstruct quotes, intents or daily valuations",PASS
+session_inputs.trading_date,1,"session_inputs bar 0: close_ts: expected 'alteredT23:59:59Z', found '2021-01-01T23:59:59Z'",PASS
+session_inputs.bar,1,session_inputs bar 0: missing session_inputs bar 0,PASS
+session_inputs.inputs_json,1,"session_inputs bar 0: session_inputs.checksum: expected '4aa009153649a0a7c1425387f3da9c72330ad069ea9f69ce1640abe46f92a83b', found 'ee073a2ecbdc6babc4e946260cc0cd73be77610e408a71e495520cbf1621e1ab'",PASS
+session_inputs.checksum,1,"session_inputs bar 0: session_inputs.checksum: expected 'ee073a2ecbdc6babc4e946260cc0cd73be77610e408a71e495520cbf1621e1ab', found 'altered'",PASS
+parent_trades.flip.momentum_qty,1,"final state: parent_trades('XAUUSD', 1).momentum_qty: expected 0.01999151658014431, found 0.0",PASS
+parent_trades.flip.momentum_pnl_usd,1,"final state: parent_trades('XAUUSD', 1).momentum_pnl_usd: expected 201.01343928696087, found 0.0",PASS
+parent_trades.flip.realized_reversal_pnl_usd,1,"final state: parent_trades('XAUUSD', 1).realized_reversal_pnl_usd: expected -43.68043722069008, found 0.0",PASS
+parent_trades.flip.flip_execution_bar,1,"final state: parent_trades('XAUUSD', 1).flip_execution_bar: expected 634, found 0",PASS
+fills.nan,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_price: invalid number None",PASS
+fills.infinity,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_price: invalid number inf",PASS
+fills.null,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_source_price: invalid number None",PASS
+fills.wrong_direction,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).fx_direction: expected 'inverse', found 'direct'",PASS
+fills.future,1,"bar 601 EURCHF P1 entry: fills('F|EURCHF|P1-E|601',).execution_ts_utc: expected '2022-08-25T00:00:00+00:00', found '2099-01-01T00:00:00Z'",PASS
+processed_events.duplicate,1,"final state: processed_events: unexpected record ('E|EURCHF|P1-E|F|EURCHF|P1-E|601copy',)",PASS
+cash_ledger.fabricated,1,"bar 601 EURUSD P1 entry: cash_ledger('F|EURUSD|P1-E|601',).amount_usd: expected 0.0, found 999.0",PASS
+orders.broken_parent,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).parent_id: expected 1, found 999",PASS
+fills.conflicting_event,1,"bar 601 EURUSD P1 entry: fills('F|EURUSD|P1-E|601',).event_identity: expected 'E|EURUSD|P1-E|F|EURUSD|P1-E|601', found 'E|EURCHF|P1-E|F|EURCHF|P1-E|601'",PASS
+position_marks.duplicate,1,"database: position_marks: duplicate ('EURCHF', '2022-08-25T23:59:59Z')",PASS
+session_inputs.opens.EURCHF.quote_ts_utc,1,session_inputs bar 601: EURCHF quote timestamp causality,PASS
+session_inputs.opens.EURCHF.ask,1,session_inputs bar 601: EURCHF invalid opens bid/ask,PASS
+session_inputs.opens.EURCHF.bid,1,"bar 601 EURCHF P1 entry: orders('EURCHF|P1-E',).qty: expected 3490.746766619994, found 3453.4405785710755",PASS
+session_inputs.decision_marks.USDJPY.mark_ts,1,"session_inputs bar 601: decision_marks.USDJPY.mark_ts: expected '2022-08-24T23:59:59Z', found '2099-01-01T00:00:00Z'",PASS
+session_inputs.fx_sources.USDJPY.source_date,1,"session_inputs bar 601: fx_sources.USDJPY.source_date: expected '2022-08-24', found '2099-01-01'",PASS
+session_inputs.fx_sources.USDJPY.direction,1,"session_inputs bar 601: fx_sources.USDJPY.direction: expected 'inverse', found 'direct'",PASS
+session_inputs.fx_sources.EURCHF.source_price,1,"session_inputs bar 601: fx_sources.EURCHF.source_price: expected 0.8992163670813104, found 0.5",PASS
+session_inputs.intents,1,"2022-08-25: daily_equity('2022-08-25',).equity_usd: expected 100000.0, found 99896.61055900589",PASS
