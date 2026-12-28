@@ -1,0 +1,5 @@
+test,seconds,status
+test_writer_lock_recovery_after_unexpected_termination,1.796,PASS
+test_writer_process,11.199,PASS
+test_writer_renewal,0.548,PASS
+test_writer_lost,0.716,PASS

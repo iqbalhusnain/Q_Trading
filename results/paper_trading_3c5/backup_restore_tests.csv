@@ -1,0 +1,11 @@
+test,seconds,status
+test_backup_empty,0.598,PASS
+test_backup_reject[corrupted],0.811,PASS
+test_backup_reject[incomplete],0.855,PASS
+test_backup_reject[incompatible],0.988,PASS
+test_backup_reject[overwrite],0.866,PASS
+test_backup_pending,11.121,PASS
+test_backup_partial,14.566,PASS
+test_backup_retention,1.911,PASS
+test_backup_active,9.902,PASS
+backup,11.253853900008835,PASS

@@ -70,3 +70,20 @@ Routine recovery supports audited frozen accounts and verified empty
 initialization. Arbitrary legacy synthetic unit fixtures outside a journal
 boundary are excluded. See PAPER_BACKUP_AND_RESTORE_GUIDE.md and
 docs/PAPER_RECOVERY_PROTOCOL_3C5.md.
+
+## Measured results - PASS
+
+406 pytest cases passed with two dependency warnings. The original 294
+corruption probes, 18 recovery corruption probes, four writer tests, ten
+backup checks and 18 crash barriers passed. These counts overlap.
+The synthetic demo finished at USD 98493.38390037818 with zero daily error.
+
+Both historical continuations matched the original 18 deterministic tables.
+28 instruments, 439 parents (163 flipped), 1204 fills, zero skipped fills,
+15912 days, 8871 marks, no open positions. Ending USD 112109.61805902966.
+Maximum independent error USD 1.46e-11 and daily equity error zero.
+Backup at 2023-09-12 took 45.33 seconds for 102899712 bytes. Restore took
+59.25 seconds. Primary replay worker times including killed attempts and
+continuation totaled 1005.96 seconds. Restored continuation took 164.72
+seconds. Peak replay working set was 400662528 bytes. Independent verification
+took 38.26 and 42.11 seconds respectively. See results/paper_trading_3c5.

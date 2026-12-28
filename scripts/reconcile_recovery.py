@@ -95,12 +95,19 @@ def evidence(work, matrix, output):
         groups[name] = len(group)
     with (work / "corruption.csv").open() as f:
         corruption = list(csv.DictReader(f))
+    demo = work / "postfix"
+    synthetic = verify(demo / "uninterrupted.db", "run1")
+    restarted = verify(demo / "restart.db", "run1")
+    comparison = read(demo / "out/acceptance_summary.json")["acceptance_items"]["10_uninterrupted_vs_restart_identical"]
     passed = sum(r["status"] == "PASS" for r in outcomes)
     ok = bool(outcomes and passed == len(outcomes) and all(groups.values()) and corruption and
+              all(r["status"] == "PASS" for r in corruption) and synthetic == restarted and
+              comparison["status"] == "PASS" and all(history[k]["actual"] == history["reference"]
+              for k in ("recovered", "restored")) and
               all(r["status"] == "PASS" for r in rows) and len(workers) >= 3 and
               sum(w["code"] != 0 for w in workers) >= 2)
     write(output / "acceptance_summary.json", dict(status="PASS" if ok else "FAIL", tests=len(outcomes),
-          passed=passed, failed_or_skipped=len(outcomes)-passed, original_corruption_cases=len(corruption),
+          synthetic=synthetic, synthetic_restart=comparison, passed=passed, failed_or_skipped=len(outcomes)-passed, original_corruption_cases=len(corruption),
           checkpoints=len(cases), recovered=sum(r["status"]=="PASS" for r in cases), **groups))
 
 

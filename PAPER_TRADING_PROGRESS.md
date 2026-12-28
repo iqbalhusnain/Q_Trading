@@ -243,3 +243,8 @@ Baseline `cc6def454f65409acc6b6c7247c9c3fd841b4b11`. See `docs/HISTORICAL_PAPER_
 ## 3C.5 checkpoint - independent comparisons completed
 - Both historical accounts matched the uninterrupted original across 18 tables with zero discrepancies. Daily equity error zero, maximum independent error USD 1.4551915228366852e-11. Both completed 439 parents including 163 flips and 8871 marks.
 - Post-repair synthetic demo passed with 26 fills and 860 dates. Final full suite pending.
+
+## 3C.5 verified - PASS
+- Final full suite 406 passed, zero failures or skips, two dependency warnings. All 294 original corruption cases detected. Evidence in results/paper_trading_3c5 includes 18 crash barriers, 18 recovery corruption probes, 10 backup and restore checks and four writer tests.
+- Post-fix synthetic baseline reproduced USD 98493.38390037818 with zero daily discrepancy. Historical backup 102899712 bytes. Both historical continuations independently matched the accepted 3C.4 account.
+- Windows process death only. No physical power-loss assurance. See PAPER_ACCOUNT_RECOVERY_REPORT.md and PAPER_BACKUP_AND_RESTORE_GUIDE.md. Next assignment is 3D read-only market data. Not started.

@@ -1,0 +1,118 @@
+{
+  "reference": {
+    "carried_marks": 91,
+    "carried_fx_marks": 39,
+    "local_bars": 242039,
+    "flipped_parents": 163,
+    "account_run_id": "history_c",
+    "initial_equity_usd": 100000.0,
+    "instruments": 28,
+    "completed_parents": 439,
+    "fills": 1204,
+    "daily_valuations": 15912,
+    "position_marks": 8871,
+    "open_positions": 0,
+    "ending_equity_usd": 112109.61805902966,
+    "max_daily_equity_error_usd": 0.0,
+    "max_error_usd": 1.4551915228366852e-11,
+    "status": "PASS"
+  },
+  "workers": [
+    {
+      "checkpoint": "after_fill_insert",
+      "pid": 14816,
+      "bar": 603,
+      "code": 1,
+      "seconds": 14.228571699990425,
+      "peak_bytes": 254070784
+    },
+    {
+      "checkpoint": "partial_commit",
+      "pid": 13060,
+      "bar": 611,
+      "code": 1,
+      "seconds": 8.579805800021859,
+      "peak_bytes": 254214144
+    },
+    {
+      "checkpoint": "during_flip_open",
+      "pid": 16176,
+      "bar": 612,
+      "code": 1,
+      "seconds": 10.868222799996147,
+      "peak_bytes": 254173184
+    },
+    {
+      "checkpoint": "finish",
+      "pid": 9476,
+      "bar": null,
+      "code": 0,
+      "seconds": 781.509366000013,
+      "peak_bytes": 282550272
+    }
+  ],
+  "snapshot": {
+    "backup_seconds": 45.33269730000006,
+    "restore_seconds": 59.25446109999996,
+    "checkpoint": "2023-09-12",
+    "bytes": 102899712
+  },
+  "recovered": {
+    "actual": {
+      "carried_marks": 91,
+      "carried_fx_marks": 39,
+      "local_bars": 242039,
+      "flipped_parents": 163,
+      "account_run_id": "history_c",
+      "initial_equity_usd": 100000.0,
+      "instruments": 28,
+      "completed_parents": 439,
+      "fills": 1204,
+      "daily_valuations": 15912,
+      "position_marks": 8871,
+      "open_positions": 0,
+      "ending_equity_usd": 112109.61805902966,
+      "max_daily_equity_error_usd": 0.0,
+      "max_error_usd": 1.4551915228366852e-11,
+      "status": "PASS"
+    },
+    "reconciliation": {
+      "status": "PASS",
+      "tables": 18,
+      "fills": 1204,
+      "discrepancy": 0.0,
+      "verify_seconds": 38.260112700000036,
+      "sessions": 15912,
+      "bytes": 140140544
+    }
+  },
+  "restored": {
+    "actual": {
+      "carried_marks": 91,
+      "carried_fx_marks": 39,
+      "local_bars": 242039,
+      "flipped_parents": 163,
+      "account_run_id": "history_c",
+      "initial_equity_usd": 100000.0,
+      "instruments": 28,
+      "completed_parents": 439,
+      "fills": 1204,
+      "daily_valuations": 15912,
+      "position_marks": 8871,
+      "open_positions": 0,
+      "ending_equity_usd": 112109.61805902966,
+      "max_daily_equity_error_usd": 0.0,
+      "max_error_usd": 1.4551915228366852e-11,
+      "status": "PASS"
+    },
+    "reconciliation": {
+      "status": "PASS",
+      "tables": 18,
+      "fills": 1204,
+      "discrepancy": 0.0,
+      "verify_seconds": 42.10616709999999,
+      "sessions": 15912,
+      "bytes": 140140544
+    }
+  }
+}

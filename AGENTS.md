@@ -41,3 +41,12 @@ start observation. This requires 3F readiness and an explicit operator start.
   Preserve unrelated files and uncommitted changes. Stage explicit paths,
   review the staged diff, commit verified work descriptively and push to
   `origin/main`. Report genuine failures and verify the remote commit.
+
+## Verified scope after 3C.5
+
+3C accounting infrastructure passed through recovery and restore. Read
+PAPER_ACCOUNT_RECOVERY_REPORT.md and PAPER_BACKUP_AND_RESTORE_GUIDE.md
+before changing persistence. Preserve the process-held writer guard, SQLite
+journal authority and independent checks. Use fresh disposable destinations
+and keep snapshots, databases and raw inputs private. Record phase checkpoints
+in PAPER_TRADING_PROGRESS.md. Next scope is 3D read-only data only when assigned.
