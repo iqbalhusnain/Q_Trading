@@ -224,3 +224,8 @@ Baseline `cc6def454f65409acc6b6c7247c9c3fd841b4b11`. See `docs/HISTORICAL_PAPER_
 - Independent verification matched every daily equity exactly for both accounts. Nine restart scenarios, 18 tables and zero deterministic mismatches. All historical references and frozen trading parameters preserved.
 - Tests passed: 13 targeted, 373 full, 294 original corruption cases detected. Two existing dependency warnings. Fresh synthetic demo passed.
 - Next scope is 3C.5 crash recovery, corruption detection and backup. No 3C.5 work, MT5 integration, dashboard or prospective activation started.
+
+## 3C.5 checkpoint - durability, writer, corruption and backup tests
+- Windows child termination matrix reconciled 18/18 against uninterrupted replay. Corrected shared entry, momentum and exit barriers reran successfully. No power-loss claim.
+- Targeted database/recovery suite 45 passed. Initial full suite 405 passed and all 294 original corruptions detected. Verified live reader, writer exclusion, stale recovery, renewal, fencing and online restore tests.
+- Three historical kills reached the intended barriers. Session 14900 committed on 2023-09-12. Continue from the existing qt3c5hist2 workspace. Momentum fallback review and final evidence pending.

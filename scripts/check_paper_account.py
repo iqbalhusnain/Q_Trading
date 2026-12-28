@@ -130,13 +130,18 @@ class Replay:
             self.ordering[table] = row["id"]
         return row
 
-    def verify(self):
+    def verify(self, *, checkpoint=False):
+        self.checkpoint = checkpoint
+        self.partial = None
         integrity = [r[0] for r in self.conn.execute("PRAGMA integrity_check")]
         require(integrity == ["ok"], f"SQLite integrity_check: {integrity}")
         violation = self.conn.execute("PRAGMA foreign_key_check").fetchone()
         require(not violation, f"foreign_key_check {tuple(violation) if violation else ''}")
         if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name='session_inputs'").fetchone():
             raise Unverifiable("session_inputs unavailable: pre-v4 database")
+        require(dict(self.conn.execute("SELECT key,value FROM db_metadata")).get("schema_version") == "4"
+                and [r[0] for r in self.conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
+                == [1, 2, 3, 4], "schema version mismatch")
         keys = dict(account_runs="", account_config="key", instruments="symbol", orders="order_id",
                     fills="fill_id", cash_ledger="fill_id", processed_events="event_identity",
                     positions="symbol", parent_trades="symbol parent_id", daily_equity="trading_date",
@@ -146,6 +151,10 @@ class Replay:
         self.tables = {t: self.load(t, *k.split()) for t, k in keys.items()}
         run = self.match("account_runs", (), initial_equity_usd=100000.0)
         self.historical = run["environment"] == "HISTORICAL_REPLAY"
+        if self.historical:
+            require(run["strategy_version"] == "C_v1_frozen" and
+                    run["research_protocol_version"] == "PAPER_TRADING_PROTOCOL_V1",
+                    "account_runs: incompatible historical strategy")
         self.cash = self.peak = run["initial_equity_usd"]
         require(run["environment"] == self.conn.execute(
             "SELECT value FROM db_metadata WHERE key='environment'").fetchone()[0],
@@ -177,6 +186,19 @@ class Replay:
             self.execute(day, previous)
             self.mark(day)
             previous = day
+        if checkpoint and self.historical and ("partial_flip",) in self.tables["account_config"]:
+            self.context = "partial_flip"
+            day = json.loads(self.match("account_config", ("partial_flip",))["value_json"])
+            close, opening = day["intents"]
+            require([close["action"], opening["action"]] == ["flip_close", "flip_open"]
+                    and day["bar"] == len(sessions)
+                    and all(close[k] == opening[k] for k in ("symbol", "parent_id", "bar", "side")),
+                    "invalid partial_flip intents")
+            self.partial = close["symbol"]
+            require(close["bar"] == len(self.local_dates[self.partial]), "invalid partial_flip bar")
+            day["fx_closes"] = previous["fx_closes"]
+            self.decision(day, previous, day["close_ts"][:10])
+            self.execute(dict(day, intents=[close]), previous)
         self.context = "final state"
         self.finish()
         for t, rows in self.tables.items():
@@ -236,6 +258,9 @@ class Replay:
             closes[sym] = {k: day["closes"][sym][k] for k in ("bid", "ask")}
             observed[sym] = date
         day.update(observed=observed, closes=closes, fx_closes={s: q["bid"] for s, q in closes.items()})
+        self.decision(day, prev, date)
+
+    def decision(self, day, prev, date):
         # Only the prior snapshot can fund an allocation. USD identity is timeless.
         required = set(self.active) | {a["symbol"] for a in day["intents"]}
         marks, sources = {}, {}
@@ -394,7 +419,7 @@ class Replay:
         for a in intents:
             if a["action"] == "flip_close":
                 p = self.parents[a["symbol"], a["parent_id"]]
-                require(p["momentum_entry_bar"] == a["bar"], "missing momentum leg")
+                require(self.partial == a["symbol"] or p["momentum_entry_bar"] == a["bar"], "missing momentum leg")
 
 
     def confirm(self, a, oid, local, ts, px, qty, source, rate, realized, before, unreal):
@@ -481,8 +506,33 @@ class Replay:
             side = ("long" if qty > 0 else "short") if qty else None
             dates = self.local_dates[s] if self.historical else [d["trading_date"] for d in self.daily]
             bar = len(dates) - 1
+            if self.checkpoint and bar < 0 and (s,) not in self.tables["strategy_states"]:
+                continue
             row = self.match("strategy_states", (s,), bar_index=bar)
             saved = json.loads(row["state_json"])
+            if self.checkpoint and saved.get("journal") and self.historical:
+                st = saved["state"]
+                for k, v in dict(symbol=s, position_qty=qty, position_side=side,
+                                 last_processed_completed_bar=bar).items():
+                    self.check(f"strategy_states.{s}.{k}", st[k], v)
+                if s in self.last:
+                    last_bar, price, rate = self.last[s]
+                    self.match("positions", (s,), quantity=qty, avg_entry_price=avg, side=side,
+                               multiplier=multiplier(s), fees_usd=0.0, realized_pnl_usd=self.pnl[s],
+                               payload_json=dict(last_quote_to_usd_rate=rate))
+                    self.check("last_fill_bar", st["last_fill_bar"], last_bar)
+                    self.check("last_fill_price", st["last_fill_price"], price)
+                if qty:
+                    self.check("current_parent_id", st["current_parent_id"], pid)
+                    self.check("scheduled_exit_bar", st["scheduled_exit_bar"], self.parents[s,pid]["entry_bar"] + 20)
+                    require(st["state"] in ("REVERSAL", "MOMENTUM", "PENDING_FLIP"), "invalid active state")
+                elif self.partial == s:
+                    require(st["state"] == "PENDING_FLIP" and any(
+                        a["action"] == "flip_open_pending" and a["due_bar"] == bar+1
+                        for a in st["pending_actions"]), "missing flip continuation")
+                else:
+                    require(st["state"] in ("FLAT", "PENDING_ENTRY"), "invalid flat state")
+                continue
             if saved.get("journal"):
                 raise Unverifiable("unfinished historical replay: compact checkpoint only")
             st = saved["state"]

@@ -82,14 +82,51 @@ class PortfolioAccount:
 
     # ---------- persistence ----------
     @staticmethod
-    def create(path, *, environment: str, account_run_id: str, initial_equity_usd: float = 100000.0,
+    def create(path, **options):
+        from pathlib import Path
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        return PortfolioAccount._guarded(path, PortfolioAccount._create, options)
+
+    @staticmethod
+    def _guarded(path, method, options):
+        from .recovery import writer, validate, claim
+        guard = writer(path)
+        token = guard.__enter__()
+        try:
+            run = options["account_run_id"]
+            if method == PortfolioAccount._open:
+                from contextlib import closing
+                from pathlib import Path
+                import sqlite3
+                from .recovery import check_file
+                source = Path(path).resolve()
+                check_file(source)
+                with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as reader:
+                    env = reader.execute("SELECT value FROM db_metadata WHERE key='environment'").fetchone()
+                # Legacy synthetic unit fixtures may stop outside a session.
+                if not env or env[0] != "SYNTHETIC_TEST" or run == "history_c":
+                    validate(path, run)
+            account = method(path, **options)
+            claim(account.conn, run, token)
+            account.conn.lease = guard
+            account.owner = token
+            return account
+        except BaseException:
+            guard.__exit__(None, None, None)
+            raise
+
+    @staticmethod
+    def _create(path, *, environment: str, account_run_id: str, initial_equity_usd: float = 100000.0,
                strategy_version: str = "", research_protocol_version: str = "", n_instruments: int = 28) -> "PortfolioAccount":
         conn = initialize_database(path, environment)
-        register_account_run(conn, account_run_id=account_run_id, environment=environment, strategy_version=strategy_version,
-                             research_protocol_version=research_protocol_version, initial_equity_usd=initial_equity_usd)
+        if conn.execute("SELECT 1 FROM account_runs WHERE account_run_id=?", (account_run_id,)).fetchone():
+            conn.close()
+            raise ValueError("account already initialized")
         with transaction(conn):
+            register_account_run(conn, account_run_id=account_run_id, environment=environment, strategy_version=strategy_version,
+                             research_protocol_version=research_protocol_version, initial_equity_usd=initial_equity_usd)
             conn.execute(
-                """INSERT OR REPLACE INTO account_config(account_run_id,key,value_json,updated_at_utc)
+                """INSERT INTO account_config(account_run_id,key,value_json,updated_at_utc)
                    VALUES (?,?,?,?)""",
                 (account_run_id, "account_state", json.dumps({
                     "cash_usd": float(initial_equity_usd), "realized_pnl_usd": 0.0, "fees_usd": 0.0,
@@ -102,7 +139,11 @@ class PortfolioAccount:
         return acct
 
     @staticmethod
-    def open(path, *, account_run_id: str) -> "PortfolioAccount":
+    def open(path, *, account_run_id):
+        return PortfolioAccount._guarded(path, PortfolioAccount._open, dict(account_run_id=account_run_id))
+
+    @staticmethod
+    def _open(path, *, account_run_id: str) -> "PortfolioAccount":
         conn = open_database(path)
         row = conn.execute("SELECT initial_equity_usd FROM account_runs WHERE account_run_id=?", (account_run_id,)).fetchone()
         if row is None:
@@ -115,7 +156,11 @@ class PortfolioAccount:
         return acct
 
     def close(self) -> None:
-        close_database(self.conn)
+        try:
+            if getattr(self, "owner", None) and not self.conn.in_transaction:
+                self.conn.execute("DELETE FROM writer_locks WHERE owner=?", (self.owner,))
+        finally:
+            close_database(self.conn)
 
     def reload(self, *, include_sleeves: bool = True) -> None:
         cfg = self.conn.execute("SELECT value_json FROM account_config WHERE account_run_id=? AND key='account_state'", (self.account_run_id,)).fetchone()
@@ -617,6 +662,8 @@ class PortfolioAccount:
                     self.conn.execute("INSERT INTO session_inputs VALUES (?,?,?,?,?)",
                                       (self.account_run_id, date, audit_inputs["bar"], raw,
                                        hashlib.sha256(raw.encode()).hexdigest()))
+                    if self._fault_hook:
+                        self._fault_hook("session_inputs")
                 for d in details:
                     fx = d.get("fx", {})
                     self.conn.execute(

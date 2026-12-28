@@ -10,6 +10,7 @@ PortfolioAccount is the authoritative financial source.
 """
 from __future__ import annotations
 
+import sqlite3
 import json
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -437,14 +438,24 @@ class PortfolioCoordinator:
                 return {"status": "rejected", "reason": "nonpositive_qty", "symbol": sym, "action": a.action}
 
         order_id = account_order_id(sym, a.local_order_id)
+        hook = self.account._fault_hook
+        if hook:
+            hook("before_stage")
+            hook("during_" + a.action)
         # stage order
         ensure_instrument(self.account.conn, account_run_id=self.account.account_run_id, symbol=sym, contract_multiplier=mult)
         try:
             stage_order(self.account.conn, account_run_id=self.account.account_run_id, order_id=order_id, symbol=sym,
                         side=a.side, qty=qty, bar=a.bar, parent_id=a.parent_id, action=a.action, status='PENDING')
-        except Exception:
-            pass  # may already exist (idempotent replay)
+        except sqlite3.IntegrityError:
+            existing = self.account.conn.execute(
+                "SELECT symbol,side,qty,bar,parent_id,action FROM orders WHERE account_run_id=? AND order_id=?",
+                (self.account.account_run_id, order_id)).fetchone()
+            if not existing or tuple(existing) != (sym, a.side, qty, a.bar, a.parent_id, a.action):
+                raise
 
+        if hook:
+            hook("after_stage")
         fill_id = f"F|{order_id}|{a.bar}"
         event_id = f"E|{order_id}|{fill_id}"
         # build valuation marks including current symbol? not needed
@@ -457,6 +468,8 @@ class PortfolioCoordinator:
         self._apply_strategy_state(a, qty=qty, price=float(a.price), rate=rate)
         def _before_commit():
             self.persist_strategy_states(manage_tx=False)
+            if hook:
+                hook("strategy_written")
         try:
             res = self.account.apply_fill(symbol=sym, parent_id=a.parent_id, local_parent_id=a.local_parent_id,
                                           order_id=order_id, local_order_id=a.local_order_id, fill_id=fill_id,

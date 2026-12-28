@@ -23,8 +23,24 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+class AccountConnection(sqlite3.Connection):
+    before_insert = None
+    lease = None
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self.drop_lease()
+
+    def drop_lease(self):
+        if self.lease:
+            self.lease.__exit__(None, None, None)
+            self.lease = None
+
+
 def _connect(path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None, detect_types=sqlite3.PARSE_DECLTYPES)
+    conn = sqlite3.connect(str(path), factory=AccountConnection, timeout=30.0, isolation_level=None, detect_types=sqlite3.PARSE_DECLTYPES)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON;")
     conn.execute("PRAGMA busy_timeout=5000;")
@@ -176,24 +192,21 @@ def register_account_run(conn: sqlite3.Connection, *, account_run_id: str, envir
 
 
 def acquire_writer_lock(conn: sqlite3.Connection, *, account_run_id: str, owner: str, ttl_seconds: int = 300) -> None:
-    now = utc_now()
-    with transaction(conn):
-        row = conn.execute("SELECT owner, heartbeat_utc FROM writer_locks WHERE account_run_id=?", (account_run_id,)).fetchone()
-        if row is not None:
-            # stale lock recovery allowed if ttl expired
-            hb = row["heartbeat_utc"]
-            try:
-                hb_dt = datetime.fromisoformat(hb.replace("Z", "+00:00"))
-                age = (datetime.now(timezone.utc) - hb_dt).total_seconds()
-            except Exception:
-                age = ttl_seconds + 1
-            if age <= ttl_seconds and row["owner"] != owner:
-                raise RuntimeError(f"writer lock active for account_run_id={account_run_id}")
-            conn.execute("DELETE FROM writer_locks WHERE account_run_id=?", (account_run_id,))
-        conn.execute(
-            "INSERT INTO writer_locks(account_run_id, owner, acquired_at_utc, heartbeat_utc) VALUES (?,?,?,?)",
-            (account_run_id, owner, now, now),
-        )
+    from .recovery import claim, writer, RecoveryRequired
+    if conn.lease:
+        refresh_writer_lock(conn, account_run_id=account_run_id, owner=owner)
+        return
+    guard = writer(conn.execute("PRAGMA database_list").fetchone()[2])
+    try:
+        guard.__enter__()
+    except RecoveryRequired as exc:
+        raise RuntimeError("writer lock active") from exc
+    conn.lease = guard
+    try:
+        claim(conn, account_run_id, owner)
+    except Exception:
+        conn.drop_lease()
+        raise
 
 
 def refresh_writer_lock(conn: sqlite3.Connection, *, account_run_id: str, owner: str) -> None:
@@ -206,10 +219,21 @@ def refresh_writer_lock(conn: sqlite3.Connection, *, account_run_id: str, owner:
 
 def release_writer_lock(conn: sqlite3.Connection, *, account_run_id: str, owner: str) -> None:
     with transaction(conn):
-        conn.execute("DELETE FROM writer_locks WHERE account_run_id=? AND owner=?", (account_run_id, owner))
+        removed = conn.execute("DELETE FROM writer_locks WHERE account_run_id=? AND owner=?", (account_run_id, owner))
+    if removed.rowcount:
+        conn.drop_lease()
 
 
 def recover_stale_writer_lock(conn: sqlite3.Connection, *, account_run_id: str, ttl_seconds: int = 300) -> bool:
+    from .recovery import writer, RecoveryRequired
+    try:
+        with writer(conn.execute("PRAGMA database_list").fetchone()[2]), transaction(conn):
+            return _expire(conn, account_run_id, ttl_seconds)
+    except RecoveryRequired:
+        return False
+
+
+def _expire(conn, account_run_id, ttl_seconds):
     row = conn.execute("SELECT heartbeat_utc FROM writer_locks WHERE account_run_id=?", (account_run_id,)).fetchone()
     if row is None:
         return True
@@ -451,6 +475,8 @@ def record_fill(conn: sqlite3.Connection, *, account_run_id: str, symbol: str, p
                 return {"status": "rejected", "reason": "conflicting_fill_identity"}
             return {"status": "duplicate"}
 
+        if getattr(conn, "before_insert", None):
+            conn.before_insert()
         conn.execute(
             """INSERT INTO fills(account_run_id,symbol,parent_id,order_id,fill_id,bar,side,qty,price,event_identity,payload_json,created_at_utc,
                    local_order_id,execution_ts_utc,fees_usd,multiplier,quote_to_usd_rate,realized_pnl_usd,cash_after_usd,equity_after_usd,fx_source_json,

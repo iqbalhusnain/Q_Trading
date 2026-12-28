@@ -1,6 +1,7 @@
 """Replay raw local D1 histories. No reference ledgers are read by this program."""
 import argparse
 import csv
+from contextlib import ExitStack
 import gc
 import json
 from pathlib import Path
@@ -10,9 +11,10 @@ import time
 import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
+sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "scripts")]
 from qtrading.paper.account import PortfolioAccount
-from qtrading.paper.database import transaction
+from qtrading.paper.database import transaction, refresh_writer_lock, release_writer_lock
+from qtrading.paper.recovery import writer, validate, claim, seal
 from qtrading.paper.history import Calendar, HistoricalCoordinator, LastMarket
 
 RUN = "history_c"
@@ -20,12 +22,17 @@ CHECKS = {"pending_entry", "active_reversal", "pending_flip", "between_flip_legs
           "active_momentum", "shared_open", "multiple_positions", "missing_session", "no_fill"}
 
 
-def connect(db, symbols):
-    if db.exists():
-        account = PortfolioAccount.open(db, account_run_id=RUN)
+def connect(db, symbols, owner, hook, stack, existing=True):
+    if existing:
+        account = PortfolioAccount._open(db, account_run_id=RUN)
     else:
-        account = PortfolioAccount.create(db, environment="HISTORICAL_REPLAY", account_run_id=RUN,
+        account = PortfolioAccount._create(db, environment="HISTORICAL_REPLAY", account_run_id=RUN,
             strategy_version="C_v1_frozen", research_protocol_version="PAPER_TRADING_PROTOCOL_V1")
+    stack.callback(account.conn.close)
+    claim(account.conn, RUN, owner)
+    account._fault_hook = hook
+    if hook:
+        account.conn.before_insert = lambda: hook("before_fill")
     coord = HistoricalCoordinator(account, symbols)
     market = LastMarket()
     count = coord.restore_history(market)
@@ -70,19 +77,28 @@ def restart_reasons(coord, audit, universe):
     return reasons
 
 
-def replay(calendar, db, restart=False, resume=False, stop=None):
+def replay(calendar, db, restart=False, resume=False, stop=None, hook=None):
+    db.parent.mkdir(parents=True, exist_ok=True)
+    if db.suffix.lower() == ".json":
+        raise ValueError("database path conflicts with progress JSON")
+    with writer(db) as owner, ExitStack() as stack:
+        if resume:
+            validate(db, RUN, calendar)
+        return _run(calendar, db, restart, resume, stop, owner, hook, stack)
+
+
+def _run(calendar, db, restart, resume, stop, owner, hook, stack):
     if db.exists() and not resume:
         raise FileExistsError(f"Choose a fresh path or --resume: {db}")
     started = time.perf_counter()
     db.parent.mkdir(parents=True, exist_ok=True)
     log = db.with_suffix(".json")
-    stats = json.loads(log.read_text()) if resume and log.exists() else {}
-    checkpoints = stats.get("checkpoints", {})
-    coord, market, start = connect(db, calendar.symbols)
+    stats, checkpoints = {}, {}
+    coord, market, start = connect(db, calendar.symbols, owner, hook, stack, resume)
     if start and coord.account.conn.execute(
             "SELECT MAX(trading_date) FROM session_inputs WHERE account_run_id=?", (RUN,)).fetchone()[0] != calendar.dates[start-1]:
         raise ValueError("resume calendar mismatch")
-    prior = stats.get("seconds", 0)
+    stats.update(sessions=start, checkpoints=checkpoints)
     for i in range(start, len(calendar.dates)):
         date = calendar.dates[i]
         quotes = calendar.opening(date)
@@ -105,16 +121,21 @@ def replay(calendar, db, restart=False, resume=False, stop=None):
                 execute(coord, context)
                 coord.account.conn.execute("INSERT INTO account_config VALUES (?,?,?,?)",
                     (RUN, "partial_flip", json.dumps(audit), context["ts_utc"]))
+                seal(coord.account.conn)
+            if hook:
+                hook("partial_commit")
             coord.account.close()
             del coord, market
             gc.collect()
-            coord, market, restored = connect(db, calendar.symbols)
+            coord, market, restored = connect(db, calendar.symbols, owner, hook, stack)
             context = stage(coord, market, date, quotes)
             if restored != i or [a.action for a in coord.pending] != ["flip_open"]:
                 raise ValueError("momentum leg was not restored")
             checkpoints["between_flip_legs"] = date
             marker = True
         with transaction(coord.account.conn):
+            if hook:
+                hook("batch_start", audit)
             execute(coord, context)
             if marker:
                 coord.account.conn.execute("DELETE FROM account_config WHERE account_run_id=? AND key='partial_flip'", (RUN,))
@@ -125,13 +146,17 @@ def replay(calendar, db, restart=False, resume=False, stop=None):
                 marks=dict(market.last, _market=market.market), audit_inputs=audit)
             if i == len(calendar.dates) - 1:
                 coord.finish()
+            seal(coord.account.conn)
+            refresh_writer_lock(coord.account.conn, account_run_id=RUN, owner=owner)
+        if hook:
+            hook("daily_commit", audit)
         if restart and set(checkpoints) != CHECKS:
             reasons = restart_reasons(coord, audit, calendar.symbols) - checkpoints.keys()
             if reasons:
                 coord.account.close()
                 del coord, market
                 gc.collect()
-                coord, market, restored = connect(db, calendar.symbols)
+                coord, market, restored = connect(db, calendar.symbols, owner, hook, stack)
                 if restored != i + 1:
                     raise ValueError("incomplete restored session")
                 checkpoints.update({k: date for k in sorted(reasons)})
@@ -139,7 +164,7 @@ def replay(calendar, db, restart=False, resume=False, stop=None):
             mem = psutil.Process().memory_info()
             stats.update(sessions=i+1, date=date, checkpoints=checkpoints,
                          peak_rss_bytes=max(stats.get("peak_rss_bytes", 0), getattr(mem, "peak_wset", mem.rss)),
-                         seconds=prior + time.perf_counter() - started)
+                         seconds=time.perf_counter() - started)
             log.write_text(json.dumps(stats, indent=2))
             print(db.name, date, i + 1, round(stats["seconds"], 1), flush=True)
         if i + 1 == stop:
@@ -147,6 +172,7 @@ def replay(calendar, db, restart=False, resume=False, stop=None):
     stats["fills"] = coord.account.conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
     stats["ending_cash"] = coord.account.cash_usd
     stats["open_positions"] = sum(p.quantity != 0 for p in coord.account.positions.values())
+    release_writer_lock(coord.account.conn, account_run_id=RUN, owner=owner)
     coord.account.close()
     stats["sqlite_bytes"] = db.stat().st_size
     log.write_text(json.dumps(stats, indent=2))
