@@ -248,3 +248,6 @@ Baseline `cc6def454f65409acc6b6c7247c9c3fd841b4b11`. See `docs/HISTORICAL_PAPER_
 - Final full suite 406 passed, zero failures or skips, two dependency warnings. All 294 original corruption cases detected. Evidence in results/paper_trading_3c5 includes 18 crash barriers, 18 recovery corruption probes, 10 backup and restore checks and four writer tests.
 - Post-fix synthetic baseline reproduced USD 98493.38390037818 with zero daily discrepancy. Historical backup 102899712 bytes. Both historical continuations independently matched the accepted 3C.4 account.
 - Windows process death only. No physical power-loss assurance. See PAPER_ACCOUNT_RECOVERY_REPORT.md and PAPER_BACKUP_AND_RESTORE_GUIDE.md. Next assignment is 3D read-only market data. Not started.
+
+## 3D prerequisite - durable momentum quarantine
+Reproduced on a disposable bar-634 partial close. Before correction there were zero incidents and automatic opening on restart. The outer rollback now persists a blocked incident separately. Four targeted tests passed including missing and altered sleeves, repeated restart and intact continuation. Replay stays blocked pending explicit reconciliation.

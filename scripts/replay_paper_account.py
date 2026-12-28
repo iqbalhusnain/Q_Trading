@@ -29,6 +29,8 @@ def connect(db, symbols, owner, hook, stack, existing=True):
         account = PortfolioAccount._create(db, environment="HISTORICAL_REPLAY", account_run_id=RUN,
             strategy_version="C_v1_frozen", research_protocol_version="PAPER_TRADING_PROTOCOL_V1")
     stack.callback(account.conn.close)
+    from qtrading.paper.recovery import check_quarantine
+    check_quarantine(account.conn, RUN)
     claim(account.conn, RUN, owner)
     account._fault_hook = hook
     if hook:

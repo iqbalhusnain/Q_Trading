@@ -146,3 +146,23 @@ def inspect(c, run, calendar):
     return dict(account_run_id=run, environment=env, strategy=versions[0], protocol=versions[1],
                 schema=SCHEMA_VERSION, last_session=last, partial_flip=partial, balances=state,
                 financial=result, checkpoint=digest(c))
+
+
+class SleeveFailure(RecoveryRequired):
+    def __init__(self, run, action):
+        super().__init__(f"missing or invalid momentum sleeve {action.symbol} P{action.parent_id}")
+        self.run = run
+        self.action = action
+
+    def persist(self, conn):
+        from .database import record_incident
+        a = self.action
+        record_incident(conn, account_run_id=self.run, symbol=a.symbol,
+                        event_identity=f"sleeve|{a.symbol}|{a.parent_id}|{a.bar}",
+                        category="momentum_quarantine", resolution_status="blocked", dedupe=True)
+
+
+def check_quarantine(conn, run):
+    if conn.execute("SELECT 1 FROM accounting_incidents WHERE account_run_id=? AND "
+                    "category='momentum_quarantine' AND resolution_status!='resolved'", (run,)).fetchone():
+        raise RecoveryRequired("momentum quarantine requires explicit reconciliation")

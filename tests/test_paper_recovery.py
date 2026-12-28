@@ -193,3 +193,34 @@ def test_missing_momentum_sleeve(db, monkeypatch):
     with pytest.raises(RecoveryRequired, match="momentum sleeve"):
         replay(fixture(), db, resume=True)
     assert validate(db, RUN)["financial"]["daily_valuations"] == 634
+
+
+@pytest.mark.parametrize("damage", ["missing", "allocation"])
+def test_partial_quarantine(db, monkeypatch, damage):
+    from qtrading.paper.history import HistoricalCoordinator
+    launch(db, "partial_commit")
+    before = validate(db, RUN)
+    assert before["partial_flip"]
+    old = HistoricalCoordinator.restore_history
+
+    def damaged(self, market):
+        count = old(self, market)
+        if damage == "missing":
+            self.account.sleeves.clear()
+        else:
+            for sleeve in self.account.sleeves.values():
+                sleeve.initial_allocated_usd = 1
+        return count
+
+    with monkeypatch.context() as patch:
+        patch.setattr(HistoricalCoordinator, "restore_history", damaged)
+        with pytest.raises(RecoveryRequired, match="momentum sleeve"):
+            replay(fixture(), db, resume=True)
+    for _ in range(2):
+        with pytest.raises(RecoveryRequired, match="quarantine"):
+            replay(fixture(), db, resume=True)
+        assert validate(db, RUN)["balances"] == before["balances"]
+        with closing(sqlite3.connect(db)) as c:
+            assert c.execute("SELECT category,resolution_status FROM accounting_incidents").fetchall() == [
+                ("momentum_quarantine", "blocked")]
+            assert c.execute("SELECT count(*) FROM fills").fetchone()[0] == before["financial"]["fills"]

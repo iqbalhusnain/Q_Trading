@@ -199,6 +199,11 @@ class Replay:
             day["fx_closes"] = previous["fx_closes"]
             self.decision(day, previous, day["close_ts"][:10])
             self.execute(dict(day, intents=[close]), previous)
+        if checkpoint:
+            for key, incident in list(self.tables["accounting_incidents"].items()):
+                if incident["category"] == "momentum_quarantine":
+                    require(incident["resolution_status"] in ("blocked", "resolved"), "invalid quarantine")
+                    self.match("accounting_incidents", key)
         self.context = "final state"
         self.finish()
         for t, rows in self.tables.items():

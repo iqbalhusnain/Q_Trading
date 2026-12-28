@@ -83,8 +83,11 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         conn.execute("BEGIN IMMEDIATE;")
         try:
             yield conn
-        except Exception:
+        except Exception as exc:
             conn.execute("ROLLBACK;")
+            from .recovery import SleeveFailure
+            if isinstance(exc, SleeveFailure):
+                exc.persist(conn)
             raise
         else:
             conn.execute("COMMIT;")

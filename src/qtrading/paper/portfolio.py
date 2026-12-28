@@ -275,6 +275,8 @@ class PortfolioCoordinator:
         and financial state. Risk-increasing allocations require complete causal
         decision-time valuation of every existing position.
         """
+        from .recovery import check_quarantine, SleeveFailure
+        check_quarantine(self.account.conn, self.account.account_run_id)
         fx_quotes = fx_quotes or {}
         market_marks = market_marks or {}
         fx_sources = fx_sources or {}
@@ -379,9 +381,19 @@ class PortfolioCoordinator:
             elif a.is_flip_open:
                 # momentum uses confirmed sleeve value
                 sleeve = self.account.sleeves.get((a.symbol, int(a.parent_id)))
-                if sleeve is None or sleeve.status != "OPEN":
-                    from .recovery import RecoveryRequired
-                    raise RecoveryRequired(f"missing open momentum sleeve {a.symbol} P{a.parent_id}")
+                row = self.account.conn.execute(
+                    "SELECT state,payload_json FROM parent_trades WHERE account_run_id=? AND symbol=? AND parent_id=?",
+                    (self.account.account_run_id, a.symbol, a.parent_id)).fetchone()
+                stored = json.loads(row[1]) if row else {}
+                if not (sleeve and row and row[0] == sleeve.status == "OPEN"
+                        and sleeve.symbol == a.symbol and sleeve.parent_id == a.parent_id
+                        and sleeve.initial_allocated_usd > 0
+                        and all(getattr(sleeve, k) == stored.get(k)
+                                for k in ("initial_allocated_usd", "realized_usd", "fees_usd"))):
+                    failure = SleeveFailure(self.account.account_run_id, a)
+                    if not self.account.conn.in_transaction:
+                        failure.persist(self.account.conn)
+                    raise failure
                 sleeve_usd = sleeve.initial_allocated_usd + sleeve.realized_usd
                 if sleeve_usd <= 1e-9:
                     results.append({"status": "rejected", "reason": "nonpositive_sleeve", "symbol": a.symbol, "action": a.action})
