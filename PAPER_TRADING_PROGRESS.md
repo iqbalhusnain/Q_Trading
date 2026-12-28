@@ -233,3 +233,13 @@ Baseline `cc6def454f65409acc6b6c7247c9c3fd841b4b11`. See `docs/HISTORICAL_PAPER_
 ## 3C.5 checkpoint - missing momentum sleeve
 - Reproduced the fallback by removing the in-memory sleeve after a real reversal close. Replay incorrectly continued. The coordinator now requires an open sleeve. The regression passed and independently validated rollback to 634 committed sessions.
 - Historical backup and isolated restore completed at session 14900. Continuation comparisons and final suite in progress.
+
+## 3C.5 checkpoint - primary continuation
+- Recovered account reached 15912 sessions with 1204 fills, zero open positions and USD 112109.61805902966. Do not replay the completed primary account. Restore continuation, independent ledger comparison and final tests pending.
+
+## 3C.5 checkpoint - restored continuation
+- Isolated restore reached session 15912 and the same fill count, cash and flat ending position. Await independent comparisons before acceptance.
+
+## 3C.5 checkpoint - independent comparisons completed
+- Both historical accounts matched the uninterrupted original across 18 tables with zero discrepancies. Daily equity error zero, maximum independent error USD 1.4551915228366852e-11. Both completed 439 parents including 163 flips and 8871 marks.
+- Post-repair synthetic demo passed with 26 fills and 860 dates. Final full suite pending.
