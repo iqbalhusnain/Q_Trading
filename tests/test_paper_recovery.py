@@ -177,3 +177,19 @@ def test_writer_lost(db):
     with pytest.raises(RuntimeError):
         refresh_writer_lock(a.conn, account_run_id=RUN, owner=a.owner)
     a.close()
+
+
+def test_missing_momentum_sleeve(db, monkeypatch):
+    from qtrading.paper.history import HistoricalCoordinator
+    execute = HistoricalCoordinator._execute_action
+
+    def lose_sleeve(self, action, **kwargs):
+        result = execute(self, action, **kwargs)
+        if action.is_flip_close:
+            del self.account.sleeves[action.symbol, action.parent_id]
+        return result
+
+    monkeypatch.setattr(HistoricalCoordinator, "_execute_action", lose_sleeve)
+    with pytest.raises(RecoveryRequired, match="momentum sleeve"):
+        replay(fixture(), db, resume=True)
+    assert validate(db, RUN)["financial"]["daily_valuations"] == 634

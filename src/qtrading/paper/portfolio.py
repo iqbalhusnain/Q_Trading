@@ -379,10 +379,10 @@ class PortfolioCoordinator:
             elif a.is_flip_open:
                 # momentum uses confirmed sleeve value
                 sleeve = self.account.sleeves.get((a.symbol, int(a.parent_id)))
-                realized = sleeve.realized_usd if sleeve else 0.0
-                # original allocated is 1/28 of equity at original entry time; store on sleeve
-                orig = sleeve.initial_allocated_usd if sleeve else (equity_snapshot / 28.0)
-                sleeve_usd = orig + realized
+                if sleeve is None or sleeve.status != "OPEN":
+                    from .recovery import RecoveryRequired
+                    raise RecoveryRequired(f"missing open momentum sleeve {a.symbol} P{a.parent_id}")
+                sleeve_usd = sleeve.initial_allocated_usd + sleeve.realized_usd
                 if sleeve_usd <= 1e-9:
                     results.append({"status": "rejected", "reason": "nonpositive_sleeve", "symbol": a.symbol, "action": a.action})
                     self._consume_canonical_open(a)

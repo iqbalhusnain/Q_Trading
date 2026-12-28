@@ -229,3 +229,7 @@ Baseline `cc6def454f65409acc6b6c7247c9c3fd841b4b11`. See `docs/HISTORICAL_PAPER_
 - Windows child termination matrix reconciled 18/18 against uninterrupted replay. Corrected shared entry, momentum and exit barriers reran successfully. No power-loss claim.
 - Targeted database/recovery suite 45 passed. Initial full suite 405 passed and all 294 original corruptions detected. Verified live reader, writer exclusion, stale recovery, renewal, fencing and online restore tests.
 - Three historical kills reached the intended barriers. Session 14900 committed on 2023-09-12. Continue from the existing qt3c5hist2 workspace. Momentum fallback review and final evidence pending.
+
+## 3C.5 checkpoint - missing momentum sleeve
+- Reproduced the fallback by removing the in-memory sleeve after a real reversal close. Replay incorrectly continued. The coordinator now requires an open sleeve. The regression passed and independently validated rollback to 634 committed sessions.
+- Historical backup and isolated restore completed at session 14900. Continuation comparisons and final suite in progress.
