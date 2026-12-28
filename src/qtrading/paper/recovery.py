@@ -143,7 +143,10 @@ def inspect(c, run, calendar):
         if partial:
             require(json.loads(config["partial_flip"])["opens"] == calendar.opening(calendar.dates[count]),
                     "changed partial opening")
-    return dict(account_run_id=run, environment=env, strategy=versions[0], protocol=versions[1],
+    quarantined = [r[0] for r in c.execute(
+        "SELECT event_identity FROM accounting_incidents WHERE category='momentum_quarantine' "
+        "AND resolution_status!='resolved'")]
+    return dict(quarantined=quarantined, account_run_id=run, environment=env, strategy=versions[0], protocol=versions[1],
                 schema=SCHEMA_VERSION, last_session=last, partial_flip=partial, balances=state,
                 financial=result, checkpoint=digest(c))
 
@@ -166,3 +169,17 @@ def check_quarantine(conn, run):
     if conn.execute("SELECT 1 FROM accounting_incidents WHERE account_run_id=? AND "
                     "category='momentum_quarantine' AND resolution_status!='resolved'", (run,)).fetchone():
         raise RecoveryRequired("momentum quarantine requires explicit reconciliation")
+
+
+def reconcile_sleeve(path, run, identity, calendar):
+    """Operator-only acknowledgment after checking the independently verified prefix."""
+    from .database import open_database
+    with writer(path):
+        verified = validate(path, run, calendar)
+        require(verified["quarantined"] == [identity], "unexpected quarantine identity")
+        with closing(open_database(path)) as conn, transaction(conn):
+            changed = conn.execute(
+                "UPDATE accounting_incidents SET resolution_status='resolved' WHERE account_run_id=? "
+                "AND event_identity=? AND category='momentum_quarantine' AND resolution_status='blocked'",
+                (run, identity))
+            require(changed.rowcount == 1, "incident changed")

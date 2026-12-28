@@ -224,3 +224,15 @@ def test_partial_quarantine(db, monkeypatch, damage):
             assert c.execute("SELECT category,resolution_status FROM accounting_incidents").fetchall() == [
                 ("momentum_quarantine", "blocked")]
             assert c.execute("SELECT count(*) FROM fills").fetchone()[0] == before["financial"]["fills"]
+    from qtrading.paper.recovery import reconcile_sleeve
+    from qtrading.paper.portfolio import PortfolioCoordinator
+    a = PortfolioAccount.open(db, account_run_id=RUN)
+    coord = PortfolioCoordinator(a)
+    for _ in range(2):
+        with pytest.raises(RecoveryRequired, match="quarantine"):
+            coord.on_open("XAUUSD", fixture().opening(fixture().dates[634])["XAUUSD"])
+    a.close()
+    identity, = validate(db, RUN)["quarantined"]
+    reconcile_sleeve(db, RUN, identity, fixture())
+    replay(fixture(), db, resume=True)
+    assert not validate(db, RUN)["quarantined"]

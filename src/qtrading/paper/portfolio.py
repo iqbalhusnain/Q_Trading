@@ -127,6 +127,9 @@ class PortfolioCoordinator:
         Quote availability is validated against the execution event timestamp only;
         wall-clock time plays no role. Produces pending execution actions; no fills.
         """
+        if not self.historical_sessions:
+            from .recovery import check_quarantine
+            check_quarantine(self.account.conn, self.account.account_run_id)
         inst = self._require(symbol)
         st = inst.st
         sym = symbol

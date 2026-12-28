@@ -251,3 +251,6 @@ Baseline `cc6def454f65409acc6b6c7247c9c3fd841b4b11`. See `docs/HISTORICAL_PAPER_
 
 ## 3D prerequisite - durable momentum quarantine
 Reproduced on a disposable bar-634 partial close. Before correction there were zero incidents and automatic opening on restart. The outer rollback now persists a blocked incident separately. Four targeted tests passed including missing and altered sleeves, repeated restart and intact continuation. Replay stays blocked pending explicit reconciliation.
+
+## 3D checkpoint - adapter, cache and reconciliation
+- Targeted 55 tests passed including duplicate momentum delivery, explicit reconciliation, mock safety and cache probes. Synthetic parity demo completed. Direct EXNESS terminal connectivity confirmed with installed Python package. Exact symbol discovery for all 28. Initial history stale, subsequent refresh detected revisions. Final overlap and repository suite pending.
