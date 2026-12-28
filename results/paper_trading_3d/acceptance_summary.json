@@ -1,0 +1,17 @@
+{
+  "engineering": "PASS",
+  "terminal_integration": "FAIL",
+  "data_acquisition": true,
+  "connected": true,
+  "instruments": 28,
+  "mapped": 28,
+  "histories": 28,
+  "warm": 25,
+  "ready": 8,
+  "aligned": 58670,
+  "full_tests": 428,
+  "passed": 428,
+  "targeted_passed": 55,
+  "safety_passed": 6,
+  "corruption_detected": 294
+}

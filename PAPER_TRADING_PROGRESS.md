@@ -254,3 +254,7 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 
 ## 3D checkpoint - adapter, cache and reconciliation
 - Targeted 55 tests passed including duplicate momentum delivery, explicit reconciliation, mock safety and cache probes. Synthetic parity demo completed. Direct EXNESS terminal connectivity confirmed with installed Python package. Exact symbol discovery for all 28. Initial history stale, subsequent refresh detected revisions. Final overlap and repository suite pending.
+
+## Assignment 3D - engineering PASS, terminal readiness FAIL
+- Actual EXNESS adapter connected and mapped all 28 exactly. 59048 accepted D1 rows locally. Overlap 58670 instrument dates, zero matched-start crossing differences. GBPAUD, USDJPY and XAGUSD revised December 9 highs and closes. Eight fully ready, six invalid quotes, eleven blocked FX checks and three revision holds. Future ticks observed separately.
+- 428 full tests passed with two dependency warnings. 55 targeted passed and 294 corruption cases detected. Retained 3C.4 database independently verified with zero daily discrepancy. See MT5_MARKET_DATA_AUDIT.md and results/paper_trading_3d. No activation or 3E work.

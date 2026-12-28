@@ -1,0 +1,7 @@
+case,seconds,status
+test_missing_momentum_sleeve,1.347,PASS
+test_partial_quarantine[missing],18.834,PASS
+test_partial_quarantine[allocation],16.682,PASS
+test_safety_boundary,0.015,PASS
+test_safety_privacy_reconnect,0.001,PASS
+test_safety_account_isolation,0.178,PASS

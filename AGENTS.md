@@ -50,3 +50,10 @@ before changing persistence. Preserve the process-held writer guard, SQLite
 journal authority and independent checks. Use fresh disposable destinations
 and keep snapshots, databases and raw inputs private. Record phase checkpoints
 in PAPER_TRADING_PROGRESS.md. Next scope is 3D read-only data only when assigned.
+
+## 3D read-only boundary
+Read MT5_READ_ONLY_ADAPTER_SPEC.md and MT5_MARKET_DATA_AUDIT.md before
+market-data changes. Keep the fixed read-only allowlist, independent private
+cache and strict future quote and revision gates. Never commit broker
+observations or account details. Engineering passed but terminal readiness
+failed. Do not start 3E or activate observation without separate direction.
