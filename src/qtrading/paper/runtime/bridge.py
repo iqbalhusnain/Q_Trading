@@ -100,38 +100,51 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
             return [dict(bid=tick["bid"],ask=tick["ask"],source=stamp(tick["source_utc"]),seen=stamp(clock()))]
         while True:
             pending=rt.c.execute("SELECT raw FROM runtime_open").fetchone()
-            if pending:
-                day=json.loads(pending[0])
-                d=day["date"]
-                ack(day["opens"],d)
-                closes={}
-                for s in day["opens"]:
-                    found=[v for t,v in histories.get(s,{}).items() if str(date(t))==d]
-                    if not found:
-                        for miss in day["misses"]:
-                            k=miss["symbol"]
-                            if miss.get("exit_due") and k in rows and rows[k]["status"]=="READY" and str(date(current[k]))==d:
-                                for tick in quote(k):
-                                    rt.overdue_quote(k,tick,stamp(clock()))
-                        return "awaiting successor"
-                    o,h,l,c,spread=found[0]
-                    if o!=day["opens"][s]["open"]:
-                        raise ValueError("opening revision")
-                    closes[s]=dict(bid=c,ask=c+spread,low=l,high=h)
-                rt.completed(d,closes,stamp(clock()))
+            day=json.loads(pending[0]) if pending else None
             upcoming={}
             for s,t in current.items():
                 last=rt.coord.instruments[s].dates[-1]
+                if day and s in day["opens"]:
+                    last=day["date"]
                 for opening in [*histories[s],t]:
                     if str(date(opening))>last:
                         upcoming.setdefault(opening,[]).append(s)
                         break
-            if not upcoming:
-                return "caught up"
-            d=str(date(min(upcoming)))
-            local={s:k for k,syms in upcoming.items() if str(date(k))==d for s in syms}
-            t=max(local.values())
-            group=sorted(local)
+            if day:
+                d=day["date"]
+                ack(day["opens"],d)
+                local={s:k for k,syms in upcoming.items() if str(date(k))==d for s in syms}
+                if not local:
+                    closes={}
+                    for s in day["opens"]:
+                        found=[v for t,v in histories.get(s,{}).items() if str(date(t))==d]
+                        if not found:
+                            break
+                        o,h,l,c,spread=found[0]
+                        if o!=day["opens"][s]["open"]:
+                            raise ValueError("opening revision")
+                        closes[s]=dict(bid=c,ask=c+spread,low=l,high=h)
+                    if len(closes)!=len(day["opens"]):
+                        for batch in [day,*day.get("followups",[])]:
+                            for miss in batch["misses"]:
+                                k=miss["symbol"]
+                                if (miss.get("exit_due") and k in rows and rows[k]["status"]=="READY"
+                                        and str(date(current[k]))==d):
+                                    for tick in quote(k):
+                                        rt.overdue_quote(k,tick,stamp(clock()))
+                        return "awaiting successor"
+                    rt.completed(d,closes,stamp(clock()))
+                    continue
+            else:
+                if not upcoming:
+                    return "caught up"
+                d=str(date(min(upcoming)))
+                local={s:k for k,syms in upcoming.items() if str(date(k))==d for s in syms}
+            # Only a shared opening instant permits common post-exit sizing.
+            # In particular, an older expired window cannot expire a later one.
+            t=min(local.values())
+            group=sorted(s for s in local if local[s]==t)
+            more=len(group)<len(local)
             past=all(current[s]!=local[s] for s in group)
             blocked=[s for s in group if rows[s]["status"]!="READY"]
             if blocked and not past and clock()-t<300:
@@ -151,11 +164,10 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
                 return "awaiting executable quotes"
             execution=stamp(clock())
             result=rt.opening(d,refs,ticks,scheduled=stamp(t),decision=decision,execution=execution,
-                              local_openings={s:stamp(v) for s,v in local.items()},
-                              offline=offline or past or clock()-min(local.values())>=300,invalid_fx=blocked)
+                              local_openings={s:stamp(t) for s in group},
+                              offline=offline or past or clock()-t>=300,invalid_fx=blocked)
             if result!="ok":
                 return result
             ack(group,d)
-            if not past:
+            if not past and not more:
                 return "opened"
-            offline=True

@@ -318,3 +318,8 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 - Engineering PASS for the tested application. Operational BLOCKED. No prospective account or activation. See FINAL_PAPER_TRADING_READINESS.md and results/paper_trading_3f.
 - Full pytest 477 passed with two warnings. Final targeted run 37 passed, including three later cases. All 294 corruptions detected and 52 browser checks passed. Zero daily discrepancy over 70 synthetic sessions.
 - Installed 3.13 environment recognized the release build. Server stopped after verification. Three console dry-run checks yielded 26, 23 and 25 ready. Restore trusted clock synchronization and confirm CADJPY after a later completed session. Require fresh checks and separate explicit consent before observation.
+
+## 3F.1 checkpoint - opening batches
+- Reproduced the later XAUUSD opening returning awaiting successor on ed155e6. The account now commits disjoint batches under a single pending financial date. Independent replay rebuilds each decision before the day closes.
+- Fourteen staggered scenarios passed within 51 targeted runtime/application tests. Historical 15912-day verification and the retained 70-day synthetic account passed. An early regression on legacy overdue followups lacked a global bar field. Fixed the verifier to apply that check to opening batches and retain the overdue path.
+- Installed console already running. Three observations returned 22, 24 and 19 ready. CADJPY still has no later completed session. Windows Time disabled, NoSync, administrator required. No activation. Full suite underway.

@@ -171,9 +171,19 @@ class Runtime:
                                        "('disconnected','open') ORDER BY id DESC LIMIT 1").fetchone()
         offline=offline or bool(last_connection and last_connection[0]=="disconnected")
         prior = self.c.execute("SELECT raw FROM runtime_open").fetchone()
-        if prior or self.c.execute("SELECT 1 FROM session_inputs WHERE trading_date=?", (date,)).fetchone():
-            if prior and json.loads(prior[0])["date"]!=date:
+        session=json.loads(prior[0]) if prior else None
+        if session:
+            if session["date"]!=date:
                 raise RecoveryRequired("previous session not completed")
+            overlap=set(references).intersection(session["opens"])
+            if overlap:
+                if overlap!=set(references) or any(session["opens"][s]["open"]!=references[s] for s in overlap):
+                    raise RecoveryRequired("conflicting opening batch")
+                return "duplicate"
+            last=(session.get("followups") or [session])[-1]
+            if instant(decision)<instant(last["execution"]) or instant(execution)<=instant(last["execution"]):
+                raise ValueError("out of order opening batch")
+        elif self.c.execute("SELECT 1 FROM session_inputs WHERE trading_date=?", (date,)).fetchone():
             return "duplicate"
         t0,td,te = map(instant,(scheduled,decision,execution))
         local_openings=local_openings or dict.fromkeys(references,scheduled)
@@ -272,10 +282,20 @@ class Runtime:
                     price=a.price,difference=a.price-ref,slippage=(a.price-ref)*(1 if a.side=="buy" else -1)))
             if accepted:
                 results=coord.process_pending(ts_utc=execution,fx_quotes=rates,market_marks=marks,fx_sources=sources)
-                if len(results)!=len(accepted) or any(r["status"]!="ok" for r in results):
+                if len(results)!=len(accepted) or any(
+                        r["status"]!="ok" and not (r["status"]=="rejected" and
+                        r.get("reason")=="gross_exposure_cap" and r["action"]=="entry") for r in results):
                     raise RecoveryRequired(str(results))
             coord.checkpoint(coord.instruments)
-            self.c.execute("INSERT INTO runtime_open VALUES (1,?,?)",encode(day))
+            if session:
+                # Keep a single union of local bars for the eventual valuation.
+                # Economic inputs and execution times stay scoped to each batch.
+                session.setdefault("initial_symbols",sorted(session["opens"]))
+                session["opens"].update(day["opens"])
+                session.setdefault("followups",[]).append(dict(day,kind="opening"))
+                self.c.execute("UPDATE runtime_open SET raw=?,checksum=? WHERE id=1",encode(session))
+            else:
+                self.c.execute("INSERT INTO runtime_open VALUES (1,?,?)",encode(day))
             self.event("open",dict(date=date,misses=misses,timing=timings))
             seal(self.c)
         self._failed = False
@@ -289,7 +309,7 @@ class Runtime:
                 return "duplicate"
             raise RecoveryRequired("no opening boundary")
         day=json.loads(row[0])
-        if date!=day["date"] or instant(confirmed)<=instant(day["execution"]) or set(closes)!=set(day["opens"]):
+        if date!=day["date"] or instant(confirmed)<=instant((day.get("followups") or [day])[-1]["execution"]) or set(closes)!=set(day["opens"]):
             raise ValueError("incomplete session")
         self.reconcile()
         signal_observed=signal_observed or confirmed
@@ -327,13 +347,14 @@ class Runtime:
             return "no_session"
         day=json.loads(row[0])
         followups=day.setdefault("followups",[])
-        if (not any(m["symbol"]==symbol and m.get("exit_due") for m in day["misses"])
-                or any(symbol in f["opens"] for f in followups)):
+        origin=next((f for f in followups if f.get("kind")=="opening" and symbol in f["opens"]),day)
+        if (not any(m["symbol"]==symbol and m.get("exit_due") for m in origin["misses"])
+                or any(symbol in f["opens"] and f.get("kind")!="opening" for f in followups)):
             return "not_due"
         at=instant(execution)
         last=instant((followups or [day])[-1]["execution"])
-        if ((at-instant(day["scheduled"])).total_seconds()>=86400 or at<=last or instant(tick["seen"])<=last
-                or not usable(tick,instant(day["decision"]),at,instant(day["scheduled"]))):
+        if ((at-instant(origin["scheduled"])).total_seconds()>=86400 or at<=last or instant(tick["seen"])<=last
+                or not usable(tick,instant(origin["decision"]),at,instant(origin["scheduled"]))):
             self.event("invalid_market",dict(symbol=symbol,reason="overdue_quote"))
             return "invalid"
         coord=self.coord
@@ -355,7 +376,7 @@ class Runtime:
             prior=json.loads(self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",
                              (coord.instruments[symbol].dates[-1],)).fetchone()[0])
             ref=q["open"]
-            scheduled=q.get("scheduled",day["scheduled"])
+            scheduled=q.get("scheduled",origin["scheduled"])
             state=coord.instruments[symbol].st
             due=expired_flip(state) or state.scheduled_exit_bar
             if q["bar"]>due:
@@ -365,10 +386,10 @@ class Runtime:
                 scheduled=old["opens"][symbol].get("scheduled",old["scheduled"])
             diff=action.price-ref
             timing=dict(symbol=symbol,action="exit",signal_observed=prior["signal_observed"],
-                        confirmed=prior["confirmed"],scheduled=scheduled,decision=day["decision"],
+                        confirmed=prior["confirmed"],scheduled=scheduled,decision=origin["decision"],
                         first_quote=tick["seen"],executed=execution,latency_seconds=(at-instant(scheduled)).total_seconds(),
                         reference=ref,price=action.price,difference=diff,slippage=diff*(1 if action.side=="buy" else -1))
-            batch.update(date=day["date"],decision=day["decision"],execution=execution,scheduled=day["scheduled"],
+            batch.update(date=day["date"],decision=origin["decision"],execution=execution,scheduled=origin["scheduled"],
                          close_ts=day["close_ts"],misses=[],timing=[timing],risk_block=True)
             result,=coord.process_pending(ts_utc=execution,fx_quotes=rates,market_marks=marks,fx_sources=sources)
             if result["status"]!="ok":

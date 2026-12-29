@@ -187,15 +187,14 @@ class Replay:
                 if name not in day:
                     raise Unverifiable(f"session_inputs bar {bar}: missing {name}")
             if self.runtime:
-                self.runtime_timing(day,previous)
-                self.check_followups(day,previous)
+                self.runtime_batches(day,previous)
+                self.check("runtime date",day["date"],row["trading_date"])
             if self.historical:
                 self.historical_session(day, previous, bar, row["trading_date"])
             else:
                 self.validate_session(day, previous, bar, row["trading_date"])
-            self.execute(day, previous)
-            if self.runtime:
-                self.execute_followups(day,previous)
+            if not self.runtime:
+                self.execute(day, previous)
             self.mark(day)
             previous = day
         if self.runtime:
@@ -203,12 +202,7 @@ class Replay:
                 self.check("runtime_open checksum",hashlib.sha256(raw.encode()).hexdigest(),checksum)
                 day=json.loads(raw)
                 self.check("runtime_open bar",day["bar"],len(sessions))
-                self.runtime_timing(day,previous)
-                day["fx_closes"]=previous["fx_closes"]
-                self.decision(day,previous,day["date"])
-                self.execute(day,previous)
-                self.check_followups(day,previous)
-                self.execute_followups(day,previous)
+                self.runtime_batches(day,previous)
         if checkpoint and self.historical and ("partial_flip",) in self.tables["account_config"]:
             self.context = "partial_flip"
             day = json.loads(self.match("account_config", ("partial_flip",))["value_json"])
@@ -244,21 +238,46 @@ class Replay:
                     max_daily_equity_error_usd=max((d["error_usd"] for d in self.daily),default=0),
                     max_error_usd=self.max_error, status="PASS")
 
-    def check_followups(self,day,previous):
-        last=instant(day["execution"])
-        for f in day.get("followups",[]):
-            a,=f["intents"]
-            require(a["action"]=="exit" and a["symbol"] in self.overdue and
-                    f["date"]==day["date"] and f["scheduled"]==day["scheduled"] and
-                    last<instant(f["timing"][0]["first_quote"]),"invalid overdue retry")
-            self.runtime_timing(f,previous)
-            last=instant(f["execution"])
-
-    def execute_followups(self,day,previous):
-        for f in day.get("followups",[]):
-            f["fx_closes"]=previous["fx_closes"]
-            self.decision(f,previous,f["date"])
-            self.execute(f,previous)
+    def runtime_batches(self,day,previous):
+        """Replay the ordered financial commits before advancing any local bar."""
+        initial=day.get("initial_symbols",list(day["opens"]))
+        require(initial and len(set(initial))==len(initial),"invalid first batch")
+        first=dict(day,opens={s:day["opens"][s] for s in initial})
+        seen={}
+        last=None
+        for batch in [first,*day.get("followups",[])]:
+            require(batch["date"]==day["date"] and
+                    batch["close_ts"]==day["close_ts"],"batch session mismatch")
+            symbols=set(batch["opens"])
+            require(symbols and symbols<=self.symbols,"unknown opening symbol")
+            if last is not None:
+                require(instant(batch["execution"])>last,"nonchronological execution")
+            if batch is first or batch.get("kind")=="opening":
+                self.check("opening batch index",batch["bar"],day["bar"])
+                require(not symbols.intersection(seen),"repeated instrument batch")
+                if batch is not first:
+                    require("initial_symbols" in day and instant(batch["decision"])>=last,
+                            "nonchronological batch decision")
+                for s,q in batch["opens"].items():
+                    original=day["opens"][s]
+                    for k,v in q.items():
+                        self.check("opening batch "+s+"."+k,original[k],v)
+                    require(set(original)-set(q)<= {"raw_spread","spread"},"batch quote fields")
+                    seen[s]=batch
+            else:
+                a,=batch["intents"]
+                s=a["symbol"]
+                require(a["action"]=="exit" and s in self.overdue and symbols=={s} and s in seen and
+                        batch["scheduled"]==seen[s]["scheduled"] and
+                        last<instant(batch["timing"][0]["first_quote"]),"invalid overdue retry")
+            self.runtime_timing(batch,previous)
+            batch["fx_closes"]=previous["fx_closes"]
+            self.decision(batch,previous,day["date"])
+            self.execute(batch,previous)
+            last=instant(batch["execution"])
+        require(set(seen)==set(day["opens"]),"missing instrument batch")
+        if "confirmed" in day:
+            require(instant(day["confirmed"])>last,"confirmation precedes execution")
 
     def runtime_seed(self):
         raw,checksum=self.conn.execute("SELECT raw,checksum FROM runtime_seed WHERE id=1").fetchone()
@@ -388,7 +407,8 @@ class Replay:
             closes[sym] = {k: day["closes"][sym][k] for k in ("bid", "ask")}
             observed[sym] = date
         day.update(observed=observed, closes=closes, fx_closes={s: q["bid"] for s, q in closes.items()})
-        self.decision(day, prev, date)
+        if not self.runtime:
+            self.decision(day, prev, date)
 
     def decision(self, day, prev, date):
         # Only the prior snapshot can fund an allocation. USD identity is timeless.
@@ -551,6 +571,8 @@ class Replay:
             if self.runtime and (s not in day["opens"] or any(
                     m["symbol"]==s and m.get("exit_due") for m in day["misses"])):
                 continue
+            if self.runtime:
+                bar=day["opens"][s]["bar"]
             require(bar < self.parents[s, pid]["entry_bar"] + 20, f"{s} overdue parent")
         for a in intents:
             if a["action"] == "flip_close":
