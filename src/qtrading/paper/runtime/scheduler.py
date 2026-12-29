@@ -55,6 +55,9 @@ class Monitor:
                 db.execute("CREATE TABLE IF NOT EXISTS health(ts TEXT,mode TEXT,status TEXT,ready INTEGER)")
                 db.execute("CREATE TABLE IF NOT EXISTS observations(symbol TEXT,opening INTEGER,observed TEXT,"
                            "signal INTEGER,status TEXT,PRIMARY KEY(symbol,opening))")
+                db.execute("""CREATE TABLE IF NOT EXISTS delivery(
+                    symbol TEXT,opening INTEGER,validated TEXT,processed TEXT,expired TEXT,
+                    baseline INTEGER,PRIMARY KEY(symbol,opening))""")
                 rows=[]
                 status="INACTIVE"
                 transitions=[]
@@ -75,19 +78,32 @@ class Monitor:
                 with db:
                     for r in rows:
                         opening=r.get("opening_ts")
-                        if not opening or r.get("session_check")!="COMPLETE":
+                        if not opening:
                             continue
                         prior=db.execute("SELECT max(opening) FROM observations WHERE symbol=?",
                                          (r["symbol"],)).fetchone()[0]
                         if prior is None or opening>prior:
                             db.execute("INSERT INTO observations VALUES (?,?,?,?,?)",
                                 (r["symbol"],opening,utc_now(),r.get("signal") if prior else None,r["status"]))
-                            if prior:
+                            db.execute("UPDATE delivery SET expired=? WHERE symbol=? AND opening<? "
+                                       "AND expired IS NULL AND processed IS NULL",
+                                       (utc_now(),r["symbol"],opening))
+                        key=(r["symbol"],opening)
+                        if prior and opening<prior:
+                            continue
+                        db.execute("INSERT OR IGNORE INTO delivery(symbol,opening,baseline) VALUES(?,?,?)",
+                                   (*key,int(prior is None or prior==opening)))
+                        if r["status"]=="READY" and r.get("session_check")=="COMPLETE":
+                            changed=db.execute("UPDATE delivery SET validated=? WHERE symbol=? AND opening=? "
+                                               "AND validated IS NULL AND expired IS NULL AND baseline=0",
+                                               (utc_now(),*key))
+                            if changed.rowcount:
                                 transitions.append(r["symbol"])
+                        r["validated"],r["processed"],r["expired"]=db.execute(
+                            "SELECT validated,processed,expired FROM delivery WHERE symbol=? AND opening=?",key).fetchone()
                     db.execute("INSERT INTO health VALUES (?,?,?,?)",(utc_now(),self.mode.value,status,ready))
                 result=dict(mode=self.mode.value,observed=utc_now(),status=status,ready=ready,
-                    transitions=transitions,instruments=[{k:r.get(k) for k in
-                    ("symbol","status","last","warm","signal","decision_fx","mark_fx")} for r in rows])
+                    transitions=transitions,instruments=rows)
                 publish(self.root/"health.json",result)
                 return result
 

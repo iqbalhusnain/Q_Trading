@@ -290,3 +290,9 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 - Full suite 469 passed in 913.25 seconds with two plugin deprecation warnings, including 26 runtime cases. All 294 corruption checks passed.
 - Restored synthetic account across 70 sessions and 28 instruments, four parents, one flip, ten fills, no remaining positions. USD 99979.79199888985 ending equity and zero maximum independent discrepancy. Retained historical ledger passed all 15912 daily valuations.
 - See results/paper_trading_3e and PAPER_RUNTIME_SAFETY_REPORT.md. Real dry run connected at 27/28. CADJPY requires subsequent confirmation and review. Restore trusted Windows clock synchronization manually. Live financial handoff remains disabled. No observation began. Await separate 3F assignment.
+
+## 3F.1 - isolated terminal checks
+- 26, 27, 27 ready across three connections. CADJPY remains under review with latest completed session December 28. NZDCAD recovered after one unavailable reading. Windows Time is stopped. All prior candidates retained. No activation.
+
+## 3F.2 and 3F.3 - journal checkpoint
+- Reproduced missed same-opening recovery. Five application tests passed including blocked-to-ready delivery and synthetic broker rollover through the financial consumer with restart. Multi-session outages and mixed same-date openings still require safety review.

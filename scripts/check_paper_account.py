@@ -267,10 +267,18 @@ class Replay:
         require(info["version"]==1 and info["max_age"]==300 and set(info["history"])==self.symbols,
                 "runtime configuration")
         mode,paused,started=self.conn.execute("SELECT mode,paused,start_utc FROM runtime_control").fetchone()
-        require(started is None and paused in (0,1) and mode in (
-            ("DRY_RUN","RECOVERY_REQUIRED") if self.run=="runtime_lab" else ("PAPER_INACTIVE",)),
-            "activation locked")
-        if self.run=="runtime_inactive":
+        require(paused in (0,1),"pause state")
+        if self.run=="runtime_lab":
+            require(started is None and mode in ("DRY_RUN","RECOVERY_REQUIRED"),"activation locked")
+        elif started is not None:
+            events=list(self.conn.execute("SELECT ts,body FROM runtime_events WHERE kind='activation'"))
+            require(len(events)==1 and events[0][0]==started and mode in ("PAPER_ACTIVE","RECOVERY_REQUIRED")
+                    and json.loads(events[0][1])["dataset"]==self.conn.execute("SELECT checksum FROM runtime_seed").fetchone()[0],
+                    "invalid activation")
+            for raw, in self.conn.execute("SELECT raw FROM runtime_open UNION ALL SELECT inputs_json FROM session_inputs"):
+                require(instant(json.loads(raw)["decision"])>=instant(started),"pre-activation decision")
+        else:
+            require(mode=="PAPER_INACTIVE","activation locked")
             require(not self.conn.execute("SELECT 1 FROM session_inputs UNION ALL SELECT 1 FROM runtime_open").fetchone(),
                     "inactive execution")
         day=dict(closes={},fx_closes={},observed={})
@@ -287,7 +295,7 @@ class Replay:
 
     def runtime_timing(self,day,previous):
         start,decision,execution=[instant(day[k]) for k in ("scheduled","decision","execution")]
-        require(start<=decision<=execution and day["scheduled"][:10]==day["date"]==day["execution"][:10],
+        require(start<=decision<=execution and day["scheduled"][:10]==day["date"] and (execution-start).total_seconds()<86400,
                 "runtime clock order")
         require(len(day["timing"])==len(day["intents"]),"timing cardinality")
         for sym,q in day["opens"].items():

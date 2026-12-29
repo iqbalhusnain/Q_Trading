@@ -1,4 +1,4 @@
-"""Persistent event consumer. Only a synthetic account can accept executable events."""
+"""Persistent event consumer. Prospective delivery requires a verified activation record."""
 import hashlib
 import json
 import math
@@ -101,15 +101,16 @@ def initialize(path, seed, dataset, *, synthetic=False):
 
 
 class Runtime:
-    def __init__(self, path, backup_root=None):
+    def __init__(self, path, backup_root=None, *, prospective=False):
+        self.run = INACTIVE if prospective else LAB
         self.path = Path(path)
         self.backup_root = backup_root
         self._failed = False
-        self.acct = PortfolioAccount.open(self.path,account_run_id=LAB)
+        self.acct = PortfolioAccount.open(self.path,account_run_id=self.run)
         self.c = self.acct.conn
         try:
             self.reconcile()
-            check_quarantine(self.c,LAB)
+            check_quarantine(self.c,self.run)
             seed = json.loads(self.c.execute("SELECT raw FROM runtime_seed").fetchone()[0])["history"]
             self.coord = JournalCoordinator(self.acct,sorted(seed))
             self.market = LastMarket()
@@ -126,7 +127,7 @@ class Runtime:
 
     def reconcile(self):
         try:
-            result = validate(self.path,LAB)
+            result = validate(self.path,self.run)
         except Exception as exc:
             with transaction(self.c):
                 self.c.execute("UPDATE runtime_control SET mode='RECOVERY_REQUIRED',paused=1")
@@ -151,9 +152,9 @@ class Runtime:
     def check(self):
         if self._failed:
             raise RecoveryRequired("reopen after failed session")
-        check_quarantine(self.c,LAB)
+        check_quarantine(self.c,self.run)
         mode,paused = self.c.execute("SELECT mode,paused FROM runtime_control").fetchone()
-        if mode!="DRY_RUN" or self.acct.environment!="SYNTHETIC_TEST":
+        if (mode,self.acct.environment)!= (("PAPER_ACTIVE","PROSPECTIVE_PAPER") if self.run==INACTIVE else ("DRY_RUN","SYNTHETIC_TEST")):
             raise RecoveryRequired("runtime suspended")
         return paused
 
@@ -175,7 +176,7 @@ class Runtime:
                 raise RecoveryRequired("previous session not completed")
             return "duplicate"
         t0,td,te = map(instant,(scheduled,decision,execution))
-        if not t0 <= td <= te or scheduled[:10]!=date or execution[:10]!=date:
+        if not t0 <= td <= te or scheduled[:10]!=date or (te-t0).total_seconds()>=86400:
             raise ValueError("invalid session timing")
         self.reconcile()
         if not references or not set(references)<=self.coord.instruments.keys():
@@ -298,13 +299,13 @@ class Runtime:
             self.coord.record_daily_valuation(date=date,ts_utc=day["close_ts"],
                 marks=dict(self.market.last,_market=self.market.market),audit_inputs=day)
             self.c.execute("DELETE FROM runtime_open")
-            refresh_writer_lock(self.c,account_run_id=LAB,owner=self.acct.owner)
+            refresh_writer_lock(self.c,account_run_id=self.run,owner=self.acct.owner)
             seal(self.c)
         self._failed = False
         self.index+=1
         result=self.reconcile()
         if self.backup_root:
-            folder=backup(self.path,self.backup_root,LAB)
+            folder=backup(self.path,self.backup_root,self.run)
             self.event("backup",folder.name)
         return result
 
@@ -322,7 +323,7 @@ class Runtime:
             return "not_due"
         at=instant(execution)
         last=instant((followups or [day])[-1]["execution"])
-        if (execution[:10]!=day["date"] or at<=last or instant(tick["seen"])<=last
+        if ((at-instant(day["scheduled"])).total_seconds()>=86400 or at<=last or instant(tick["seen"])<=last
                 or not usable(tick,instant(day["decision"]),at,instant(day["scheduled"]))):
             self.event("invalid_market",dict(symbol=symbol,reason="overdue_quote"))
             return "invalid"

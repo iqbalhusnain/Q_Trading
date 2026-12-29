@@ -1,0 +1,148 @@
+"""Durable handoff. Account session_inputs/runtime_open are authoritative receipts."""
+from contextlib import closing
+from datetime import datetime, timezone
+import json
+import sqlite3
+import time
+
+from .engine import INACTIVE, instant, encode
+from .scheduler import POINTS, initialization
+from ..market_data.market_cache import load, date
+from ..backup import backup, verify_backup
+from ..recovery import validate, writer
+
+
+def stamp(t):
+    return datetime.fromtimestamp(t,timezone.utc).isoformat().replace("+00:00","Z")
+
+
+def eligible(samples, clock, tested, now):
+    if not clock or not tested or len(samples)<3:
+        return False
+    times=[]
+    for report in samples[-3:]:
+        times.append(instant(report["observed"]).timestamp())
+        rows=report["instruments"]
+        if (report["status"]!="CONNECTED" or len(rows)!=28 or
+            {r["symbol"] for r in rows}!=set(POINTS)):
+            return False
+        for r in rows:
+            if not (r["status"]=="READY" and r["compatible"] and r["warm"]
+                    and r["session_check"]=="COMPLETE" and not r["revision_block"]
+                    and 0<=times[-1]-r["source_utc"]<=300
+                    and r["decision_fx"]=="OK" and r["mark_fx"]=="OK"):
+                return False
+            if r["symbol"] in {"CADJPY","XAGUSD","GBPAUD","USDJPY"} and r["revision"]!="APPROVED":
+                return False
+    return times[0]<times[1]<times[2] and 0<=now-times[-1]<60 and now-times[0]<600
+
+
+def activate(root, samples, clock, tested, confirmation):
+    if confirmation!="START SIMULATED OBSERVATION" or not eligible(samples,clock,tested,time.time()):
+        raise PermissionError("activation blocked")
+    path=root/"paper.db"
+    with writer(root/"activation"):
+        with closing(sqlite3.connect(root/"feed.sqlite")) as cache:
+            initialization(cache,path,samples[-1]["instruments"])
+        folder=backup(path,root/"backups",INACTIVE)
+        verify_backup(folder,INACTIVE)
+        with writer(path), closing(sqlite3.connect(path)) as db:
+            financial=validate(path,INACTIVE)["financial"]
+            if financial["ending_equity_usd"]!=100000 or financial["open_positions"] or financial["fills"]:
+                raise ValueError("flat initialization required")
+            now=time.time()
+            if not eligible(samples,clock,tested,now):
+                raise PermissionError("expired readiness")
+            ts=stamp(now)
+            body=dict(dataset=db.execute("SELECT checksum FROM runtime_seed").fetchone()[0],
+                      evidence=encode(samples)[1],backup=folder.name)
+            with db:
+                db.execute("INSERT INTO runtime_events(ts,kind,body) VALUES (?,'activation',?)",
+                           (ts,encode(body)[0]))
+                db.execute("UPDATE runtime_control SET start_utc=?,mode='PAPER_ACTIVE'",(ts,))
+        validate(path,INACTIVE)
+
+
+def deliver(root, rt, report, api, offline=False, clock=time.time):
+    """Drain confirmed local sessions, then read fresh quotes after financial decisions."""
+    rows={r["symbol"]:r for r in report["instruments"]}
+    if not rows or any(not r.get("opening_ts") or r.get("revision_block") or
+        r.get("session_check")!="COMPLETE" for r in rows.values()):
+        return "data hold"
+    with closing(sqlite3.connect(root/"monitor.sqlite")) as queue, closing(
+            sqlite3.connect(root/"feed.sqlite")) as feed:
+        histories={s:load(feed,s+"|"+r["broker"]) for s,r in rows.items()}
+        current={s:r["opening_ts"] for s,r in rows.items()}
+        def ack(symbols,d):
+            with queue:
+                for s in symbols:
+                    queue.execute("UPDATE delivery SET processed=coalesce(processed,?) WHERE symbol=? "
+                                  "AND date(opening,'unixepoch')=?",(stamp(clock()),s,d))
+        def quote(s):
+            tick,status=api.quote(rows[s]["broker"],None,300)
+            if status!="READY":
+                return []
+            return [dict(bid=tick["bid"],ask=tick["ask"],source=stamp(tick["source_utc"]),seen=stamp(clock()))]
+        while True:
+            pending=rt.c.execute("SELECT raw FROM runtime_open").fetchone()
+            if pending:
+                day=json.loads(pending[0])
+                d=day["date"]
+                ack(day["opens"],d)
+                closes={}
+                for s in day["opens"]:
+                    found=[v for t,v in histories.get(s,{}).items() if str(date(t))==d]
+                    if not found:
+                        for miss in day["misses"]:
+                            k=miss["symbol"]
+                            if miss["exit_due"] and k in rows and rows[k]["status"]=="READY" and str(date(current[k]))==d:
+                                for tick in quote(k):
+                                    rt.overdue_quote(k,tick,stamp(clock()))
+                        return "awaiting successor"
+                    o,h,l,c,spread=found[0]
+                    if o!=day["opens"][s]["open"]:
+                        raise ValueError("opening revision")
+                    closes[s]=dict(bid=c,ask=c+spread,low=l,high=h)
+                rt.completed(d,closes,stamp(clock()))
+            upcoming={}
+            for s,t in current.items():
+                last=rt.coord.instruments[s].dates[-1]
+                for opening in [*histories[s],t]:
+                    if str(date(opening))>last:
+                        upcoming.setdefault(opening,[]).append(s)
+                        break
+            if not upcoming:
+                return "caught up"
+            t=min(upcoming)
+            d=str(date(t))
+            if any(str(date(k))==d and k!=t for k in upcoming):
+                return "mixed opening times require review"
+            group=upcoming[t]
+            past=any(current[s]!=t for s in group)
+            blocked=[s for s in group if rows[s]["status"]!="READY"]
+            if blocked and not past and clock()-t<300:
+                return "awaiting validation"
+            refs={}
+            for s in group:
+                if t in histories[s]:
+                    refs[s]=histories[s][t][0]
+                else:
+                    bar=api.daily(rows[s]["broker"],1)[-1]
+                    if int(bar["time"])!=t or not 0<float(bar["open"])<float("inf"):
+                        raise ValueError("rollover during observation")
+                    refs[s]=float(bar["open"])
+            decision=stamp(clock())
+            ticks={s:quote(s) for s in group if s not in blocked and not past}
+            execution=stamp(clock())
+            if past:
+                # No replay of old quotes. Suspend when the original time window is gone.
+                rt.event("disconnected",dict(missed_session=d))
+                rt.control("suspend")
+                return "unobserved session requires recovery"
+            result=rt.opening(d,refs,ticks,scheduled=stamp(t),decision=decision,execution=execution,
+                              offline=offline or clock()-t>=300,invalid_fx=blocked)
+            if result!="ok":
+                return result
+            ack(group,d)
+            return "opened"
+
