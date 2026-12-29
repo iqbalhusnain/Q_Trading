@@ -43,6 +43,10 @@ def exercise(folder,source):
         old.backup(c)
         c.row_factory=sqlite3.Row
         days=[dict(r) for r in c.execute("SELECT * FROM daily_equity ORDER BY trading_date")]
+    parents=[dict(r) for r in c.execute("SELECT * FROM parent_trades WHERE state='CLOSED'")]
+    legs={}
+    for row in c.execute("SELECT symbol,parent_id,realized_pnl_usd FROM fills ORDER BY id"):
+        legs.setdefault((row[0],row[1]),[]).append(row[2])
     old.close()
     c.close()
     verified=verify(db,"runtime_lab")
@@ -66,6 +70,13 @@ def exercise(folder,source):
         for cmd in ("pause","resume","verify","backup","verify_backups","restore"):
             check(cmd,post(cmd,state()["token"],"RESTORE COPY")==200)
         check("copy independently reconciled",verify(next((folder/"restored").glob("*.db")),"runtime_lab")==verified)
+        check("entry regime links",all(r["regime"]=="2 / 2" for r in st["account"]["completed"]))
+        check("parent legs",all(
+            r["realized_reversal_pnl_usd"]==legs[r["symbol"],r["parent_id"]][1]
+            and abs(r["realized_reversal_pnl_usd"]+(r["momentum_pnl_usd"] or 0)-r["total_return_usd"])<1e-6
+            for r in st["account"]["completed"]))
+        check("backup inventory verified",any(x.startswith("Verified") for x in state()["inventory"].values()))
+        check("no real actions",post("trade",state()["token"])==409)
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True)
             page=browser.new_page(viewport=dict(width=1920,height=1080))
@@ -80,16 +91,45 @@ def exercise(folder,source):
                 page.screenshot(path=OUT/"screenshots"/(theme+".png"))
                 page.locator("#theme").click()
             check("equity display",page.locator(".num").first.inner_text()==f"${verified['ending_equity_usd']:,.2f}")
+            def dollars(value):
+                return ("-" if value<0 else "")+"$"+format(abs(value),",.2f")
+
+            last=days[-1]
+            metrics=json.loads(last["payload_json"])
+            overview=page.locator(".num").all_inner_texts()
+            check("return display",overview[1]==format(last["equity_usd"]/100000-1,".2%"))
+            check("daily change display",overview[2]==dollars(last["equity_usd"]-days[-2]["equity_usd"]))
+            check("gross exposure display",overview[3]==dollars(metrics["gross_exposure_usd"]))
+            check("cash display",dollars(last["cash_usd"]) in page.locator(".grid .box").first.inner_text())
+            def figure(name):
+                return page.locator(".kv").filter(has_text=name).first.locator("b").inner_text()
+            for name,value in [("Starting capital",verified["initial_equity_usd"]),
+                               ("Realized P&L",last["realized_pnl_usd"]),
+                               ("Unrealized P&L",last["unrealized_pnl_usd"]),
+                               ("Max drawdown",metrics["max_drawdown_usd"]),
+                               ("Capacity",last["equity_usd"]-metrics["gross_exposure_usd"])]:
+                check(name,figure(name)==dollars(value))
             page.select_option("#range","7")
             for i in range(10):
                 page.locator("nav button").nth(i).click()
                 check("view "+str(i),page.locator("h1").inner_text()==page.locator("nav button").nth(i).inner_text())
+                if i==5:
+                    values=[r["total_return_usd"] for r in parents]
+                    check("expectancy",figure("Expectancy")==dollars(sum(values)/len(values)))
+                    check("win rate",figure("Win rate")==format(sum(v>0 for v in values)/len(values),".2%"))
+                    check("profit factor",figure("Profit factor")==format(
+                        sum(v for v in values if v>0)/-sum(v for v in values if v<0),".2f"))
+                    check("reversal contribution",figure("Reversal")==dollars(
+                        sum(row[1] for row in legs.values())))
+                    check("momentum contribution",figure("Momentum")==dollars(
+                        sum(row[3] for row in legs.values() if len(row)==4)))
                 if i==4:
                     page.fill("#search","EURUSD")
                     check("filter",page.locator("table").first.locator("tbody tr:visible").count()==1)
                     page.locator("th").first.click()
                     for typ in ("csv","xlsx"):
-                        with page.expect_download() as dl:page.get_by_text(typ if typ=="csv" else "Excel",exact=True).first.click() if typ!="csv" else page.get_by_text("CSV",exact=True).click()
+                        with page.expect_download() as dl:
+                            page.get_by_text("CSV" if typ=="csv" else "Excel",exact=True).click()
                         check(typ,dl.value.path().stat().st_size>100)
             check("browser errors",not errors)
             browser.close()

@@ -242,7 +242,13 @@ class Console:
                     regimes={(r["symbol"],r["signal_bar"]):str(r["er_t"])+" / "+str(r["vol_t"])
                              for r in snap["signals"]}
                     for parent in snap["completed"]:
-                        parent["regime"]=regimes.get((parent["symbol"],parent["signal_bar"]),"Unknown")
+                        # A separate reversal-close posting exists only for a flip.
+                        if parent["flip_execution_bar"] is None:
+                            parent["realized_reversal_pnl_usd"]=parent["total_return_usd"]
+                        signal=parent["signal_bar"]
+                        if signal is None and parent["original_entry_bar"] is not None:
+                            signal=parent["original_entry_bar"]-1
+                        parent["regime"]=regimes.get((parent["symbol"],signal),"Unknown")
                         if parent["original_allocated_usd"]:
                             parent["parent_return_pct"]=100*parent["total_return_usd"]/parent["original_allocated_usd"]
                     snap["quarantine"]=[dict(r) for r in db.execute("SELECT * FROM accounting_incidents")]
@@ -313,7 +319,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/history/"):
             return self.send(c.history(self.path.split("/")[-1]))
         if self.path in ("/parents.csv","/parents.xlsx"):
-            fields="symbol parent_id opened_at_utc closed_at_utc original_direction original_allocated_usd realized_reversal_pnl_usd momentum_pnl_usd total_return_usd".split()
+            fields="symbol parent_id opened_at_utc closed_at_utc original_direction original_allocated_usd realized_reversal_pnl_usd momentum_pnl_usd total_return_usd parent_return_pct regime".split()
             records=[fields]+[[r.get(k) for k in fields] for r in c.report()["account"].get("completed",[])]
             if self.path.endswith(".csv"):
                 f=io.StringIO()

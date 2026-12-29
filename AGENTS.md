@@ -72,3 +72,20 @@ PAPER_RUNTIME_SAFETY_REPORT.md before runtime work. Keep the read-only
 monitor separate from synthetic execution. Never activate PAPER_ACTIVE.
 CADJPY remains under revision review. Revalidate before any approval.
 3F requires a separate assignment and observation requires explicit consent.
+
+## 3F local application
+The 3F task supersedes the older standalone monitor milestone. Read
+FINAL_PAPER_TRADING_READINESS.md, PAPER_TRADING_OPERATIONS.md and the
+installation and user guides. Keep PAPER_INACTIVE as the initial state.
+Do not start observation without a fresh verified gate and explicit consent.
+The clock and CADJPY review remain external holds. Do not change Windows
+time, invent approvals or change frozen trading policy to clear them.
+The private console directory is under the user's .qtrading directory.
+Do not commit working copies, SQLite sidecars, live screenshots, logs or
+local configuration. Only exercise activation with disposable mock data.
+Run tests/test_application.py, tests/test_paper_runtime.py and full pytest.
+Use scripts/test_console_browser_3f.py with an isolated runtime_lab database
+and an unused port 8765. Never run it on the prospective file. The 3F
+evidence script is release-specific. Review actual results and clock and
+terminal checks before creating a new release manifest. Never hand-edit
+a build digest to force eligibility.

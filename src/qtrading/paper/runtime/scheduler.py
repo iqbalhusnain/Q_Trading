@@ -1,6 +1,8 @@
 """Observed-session polling without any account handle in the terminal path."""
 from contextlib import closing
 import json
+import math
+from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 
@@ -10,7 +12,7 @@ from ..database import utc_now
 from ..market_data.mt5_adapter import Adapter
 from ..market_data.audit import inspect
 from ..market_data.market_cache import date, load, open_cache
-from ..market_data.readiness import decision
+from ..market_data.readiness import decision, digest
 from ..recovery import writer
 from scripts.run_backtest import POINTS, LOT_UNITS
 
@@ -24,6 +26,8 @@ def initialization(cache, target, readiness):
         s=row["symbol"]
         key=s+"|"+row["broker"]
         bars=load(cache,key)
+        if row.get("history_digest")!=digest(bars):
+            raise ValueError("history changed since readiness")
         state=decision(cache,key,bars)
         if s in {"GBPAUD","USDJPY","XAGUSD","CADJPY"} and state!="APPROVED":
             raise ValueError("required operator approval missing")
@@ -68,12 +72,22 @@ class Monitor:
                             if api.connect(self.terminal):
                                 with closing(open_cache(self.root/"feed.sqlite")) as cache:
                                     rows=inspect(api,POINTS,LOT_UNITS,{},None,300,cache,True)
+                                    for r in rows:
+                                        if r.get("broker") and r.get("warm"):
+                                            key=r["symbol"]+"|"+r["broker"]
+                                            r["history_digest"]=digest(load(cache,key))
                                 status="CONNECTED" if all(r["status"]!="TERMINAL_DISCONNECTED"
                                                           for r in rows) else "DEGRADED"
                     except (ConnectionError, ImportError, OSError):
                         status="TERMINAL_DISCONNECTED"
                 elif self.mode==Mode.RECOVERY_REQUIRED:
                     status="RECOVERY_REQUIRED"
+                for r in rows:
+                    for k,value in list(r.items()):
+                        if isinstance(value,float) and not math.isfinite(value):
+                            r[k]=None
+                            if r["status"]=="READY":
+                                r["status"]="INVALID_BAR"
                 ready=sum(r["status"]=="READY" for r in rows)
                 with db:
                     for r in rows:
@@ -102,7 +116,7 @@ class Monitor:
                         r["validated"],r["processed"],r["expired"]=db.execute(
                             "SELECT validated,processed,expired FROM delivery WHERE symbol=? AND opening=?",key).fetchone()
                     db.execute("INSERT INTO health VALUES (?,?,?,?)",(utc_now(),self.mode.value,status,ready))
-                result=dict(mode=self.mode.value,observed=utc_now(),status=status,ready=ready,
+                result=dict(mode=self.mode.value,observed=datetime.now(timezone.utc).isoformat(),status=status,ready=ready,
                     transitions=transitions,instruments=rows)
                 publish(self.root/"health.json",result)
                 return result

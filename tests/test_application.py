@@ -55,18 +55,26 @@ def test_bridge(tmp_path,monkeypatch):
                     cache.execute("INSERT INTO completed_d1 VALUES(?,?,?,?)",
                        (k+"|"+k,instant(DATES[i-1]+"T00:00:00Z").timestamp(),
                         json.dumps([v[a] for a in ("open","high","low","close","spread")]),t))
+            if i==601:
+                rows[0]["status"]="MISSING_FX"
+                assert deliver(tmp_path,rt,monitor.poll(),feed,clock=lambda:next(now))=="awaiting validation"
+                rt.close()
+                rt=Runtime(path)
+                rows[0]["status"]="READY"
             report=monitor.poll()
             assert deliver(tmp_path,rt,report,feed,clock=lambda:next(now))=="opened"
             rt.close()
             rt=Runtime(path)
             assert deliver(tmp_path,rt,report,feed,clock=lambda:next(now))=="awaiting successor"
+        with closing(sqlite3.connect(tmp_path/"monitor.sqlite")) as q:
+            assert q.execute("SELECT count(*) FROM delivery WHERE processed IS NOT NULL").fetchone()[0]==9
         assert len(snapshot(path)["daily"])==2
         assert rt.reconcile()["financial"]["fills"]==2
     finally:
         rt.close()
 
 def test_gate():
-    rows=[dict(symbol=k,status="READY",compatible=True,warm=True,session_check="COMPLETE",
+    rows=[dict(symbol=k,broker=k,history_digest="mock",status="READY",compatible=True,warm=True,session_check="COMPLETE",
         revision_block=False,source_utc=0,decision_fx="OK",mark_fx="OK",revision="APPROVED") for k in s.POINTS]
     samples=[dict(observed=f"1970-01-01T00:00:0{i}Z",status="CONNECTED",instruments=rows) for i in range(3)]
     assert eligible(samples,True,True,4)
@@ -92,7 +100,7 @@ def test_isolated_activation(tmp_path):
                     [(key,t,json.dumps(b),now) for t,b in bars.items()])
             record(cache,key,bars,"mock")
             record(cache,key,bars,"mock",digest(bars))
-            rows.append(dict(symbol=k,broker=k,status="READY",compatible=True,warm=True,
+            rows.append(dict(symbol=k,broker=k,history_digest=digest(bars),status="READY",compatible=True,warm=True,
                 session_check="COMPLETE",revision_block=False,source_utc=now-8,
                 decision_fx="OK",mark_fx="OK",revision="APPROVED"))
     samples=[dict(observed=stamp(now-i),status="CONNECTED",instruments=rows) for i in (3,2,1)]
@@ -154,3 +162,25 @@ def test_staggered_schedules(tmp_path):
             assert item["scheduled"]==local[item["symbol"]]
             assert item["latency_seconds"]==(2 if item["symbol"]=="USDJPY" else 5)
         assert rt.reconcile()["financial"]["max_error_usd"]<=1e-6
+
+def test_monitor_nonfinite_and_expired(tmp_path,monkeypatch):
+    rows=[dict(symbol="EURUSD",opening_ts=10,status="READY",session_check="COMPLETE")]
+    monkeypatch.setattr(s,"inspect",lambda *a:rows)
+    monitor=s.Monitor(tmp_path,mode="DRY_RUN",api=Feed())
+    monitor.poll()
+    rows[0].update(opening_ts=20,z=float("nan"))
+    report=monitor.poll()
+    assert report["instruments"][0]["z"] is None and report["ready"]==0
+    rows[0].update(opening_ts=30,z=0,status="READY")
+    assert monitor.poll()["transitions"]==["EURUSD"]
+    with closing(sqlite3.connect(tmp_path/"monitor.sqlite")) as db:
+        assert db.execute("SELECT expired FROM delivery WHERE opening=20").fetchone()[0]
+    rows[0].update(opening_ts=20)
+    assert not monitor.poll()["transitions"]
+
+def test_changed_history_blocks_init(tmp_path):
+    rows=[dict(symbol=k,broker=k,status="READY",history_digest="wrong") for k in s.POINTS]
+    with closing(open_cache(tmp_path/"feed.sqlite")) as cache:
+        with pytest.raises(ValueError,match="history changed"):
+            s.initialization(cache,tmp_path/"paper.db",rows)
+    assert not (tmp_path/"paper.db").exists()

@@ -309,3 +309,7 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 ## 3F.7 - integration checkpoint
 - START, CHECK and STOP ran from the Windows deployment. The real read-only console connected on three polls with 26, 23 and 25 valid symbols. No prospective DB. Final poll rejected future EURJPY and GBPUSD ticks. Host behind by about 3.23 seconds and CADJPY still under review.
 - Chromium rerun passed 34 checks including independent restore and every daily ledger row. Thirty-five runtime and application tests passed including staggered local opening timestamps. Full rerun underway.
+
+## 3F.7 - hardening checkpoint
+- All 37 application and runtime cases passed. Checks include reopening after a held FX observation, no late re-entry, rejected changed history, invalid numeric fields and expired sessions. The initialization gate rechecks all approved cache digests.
+- Expanded Chromium checks exposed omitted reversal contribution for no-flip parents. Corrected the reporting and export logic and compared both components with the fills. No account rows changed. Final suite and evidence pending.

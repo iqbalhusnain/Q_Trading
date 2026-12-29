@@ -23,14 +23,19 @@ def eligible(samples, clock, tested, now):
     if not clock or not tested or len(samples)<3:
         return False
     times=[]
+    series=None
     for report in samples[-3:]:
         times.append(instant(report["observed"]).timestamp())
         rows=report["instruments"]
         if (report["status"]!="CONNECTED" or len(rows)!=28 or
             {r["symbol"] for r in rows}!=set(POINTS)):
             return False
+        fingerprints={(r["symbol"],r.get("broker"),r.get("history_digest")) for r in rows}
+        if series is not None and fingerprints!=series:
+            return False
+        series=fingerprints
         for r in rows:
-            if not (r["status"]=="READY" and r["compatible"] and r["warm"]
+            if not (r.get("broker") and r.get("history_digest") and r["status"]=="READY" and r["compatible"] and r["warm"]
                     and r["session_check"]=="COMPLETE" and not r["revision_block"]
                     and 0<=times[-1]-r["source_utc"]<=300
                     and r["decision_fx"]=="OK" and r["mark_fx"]=="OK"):
@@ -49,6 +54,7 @@ def activate(root, samples, clock, tested, confirmation):
         if any(Path(str(target)+ext).exists() for ext in ("","-wal","-shm","-journal")):
             raise FileExistsError("existing account")
         with closing(sqlite3.connect(root/"feed.sqlite")) as cache:
+            cache.execute("BEGIN IMMEDIATE")
             initialization(cache,path,samples[-1]["instruments"])
         folder=backup(path,root/"backups",INACTIVE)
         verify_backup(folder,INACTIVE)
