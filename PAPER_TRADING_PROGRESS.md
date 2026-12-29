@@ -258,3 +258,12 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 ## Assignment 3D - engineering PASS, terminal readiness FAIL
 - Actual EXNESS adapter connected and mapped all 28 exactly. 59048 accepted D1 rows locally. Overlap 58670 instrument dates, zero matched-start crossing differences. GBPAUD, USDJPY and XAGUSD revised December 9 highs and closes. Eight fully ready, six invalid quotes, eleven blocked FX checks and three revision holds. Future ticks observed separately.
 - 428 full tests passed with two dependency warnings. 55 targeted passed and 294 corruption cases detected. Retained 3C.4 database independently verified with zero daily discrepancy. See MT5_MARKET_DATA_AUDIT.md and results/paper_trading_3d. No activation or 3E work.
+
+## 3D.1 checkpoint - clock and revision investigation
+- Windows Time stopped, host behind time.windows.com by 2.625 to 2.630 seconds on December 28. No system changes. December 29 live sample over 180 seconds included 1036 observations, 705 initially future, maximum 2765.2 ms. Original source timestamps retained privately.
+- Original cache untouched. Two private independent downloads init-v1 and init-v2 matched on all 28 histories including the three disputed December 9 changes and 14 subsequent sessions. No eligible crossing or latest regime changes. Approval pending. Working readiness checks use separate copy.
+- Bounded wait, contract grid, session witness and separate conversion checks under test. Do not start 3E.
+
+## 3D.1 checkpoint - second broker date
+- Detected delayed D1 rollover and a new CADJPY December 28 close and spread revision. Added rollover guard. All 35 targeted MT5 tests passed after validating the supported ten-point gold tick grid.
+- Fresh init-v3 and independent init-v4 confirmed all four candidate rows, no regime or eligible crossing changes and 15 subsequent sessions for December 9. No operator approvals applied. Final stability run in check-v3 and full pytest underway.

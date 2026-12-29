@@ -4,6 +4,7 @@ import numpy as np
 from ..strategy_c import StrategyCInstrument
 from ..indicators import efficiency_ratio_at, vol_at, zscore_at, cross_sign, PCTL_MIN, ER_WIN
 from .market_cache import date, gaps, load, refresh
+from .readiness import conversion, decision, session_check, CLOSED
 from .mt5_adapter import compatible, mapping, weekend
 
 
@@ -53,11 +54,14 @@ def overlap(path, bars, point, signals):
 
 
 def require_fx(rows):
-    usable = {r["symbol"] for r in rows if r["status"] == "READY"}
+    sources = {r["symbol"]:r for r in rows}
     for r in rows:
-        q = r["symbol"][3:]
-        if r["status"] == "READY" and q != "USD" and not usable.intersection((q+"USD","USD"+q)):
+        r.update(conversion(r, sources))
+        if r["status"] == "READY" and (r["decision_fx"] != "OK" or r["mark_fx"] != "OK"):
             r["status"] = "MISSING_FX"
+    for r in rows:
+        r.pop("_close", None)
+        r.pop("_rate", None)
 
 
 def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=None, audit=False):
@@ -74,8 +78,9 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
             if not compatible(symbol, spec):
                 row["status"] = "INCOMPATIBLE_SYMBOL"
                 continue
+            row["compatible"] = True
             tick, status = api.quote(name, now, age, weekend(now) if now is not None else False)
-            row.update(tick, status=status)
+            row.update(tick, status=status, quote_status=status)
             if cache is None:
                 continue
             key = symbol + "|" + name
@@ -87,6 +92,17 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
                 if str(exc) != "REVISED_BAR":
                     raise
                 bars = load(cache, key)
+            if sync and now is None:
+                latest = cache.execute("SELECT opening FROM sessions WHERE symbol=?", (key,)).fetchone()
+                if latest and time.time()-latest[0] >= 86400:
+                    # Terminal startup may return yesterday's cached snapshot.
+                    time.sleep(0.25)
+                    observed = time.time()
+                    try:
+                        bars = refresh(cache, api, key, name, spec["point"], observed)
+                    except ValueError as exc:
+                        if str(exc) != "REVISED_BAR":
+                            raise
             row["revisions"] = cache.execute(
                 "SELECT count(*) FROM revisions WHERE symbol=?", (key,)).fetchone()[0]
             if not bars:
@@ -94,12 +110,17 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
             row.update(completed=len(bars), last=str(date(max(bars))), missing_weekdays=len(gaps(bars)))
             metrics, signals = indicators([v[3] for v in bars.values()])
             row.update(metrics)
-            if row["revisions"]:
+            witness = cache.execute("SELECT opening FROM sessions WHERE symbol=?", (key,)).fetchone()
+            opening = witness[0] if witness else 0
+            row.update(opening_ts=opening, opening=str(date(opening)), _close=bars[max(bars)][3],
+                       session_check=session_check(bars,opening,observed,CLOSED),
+                       revision=decision(cache,key,bars))
+            row["revision_block"] = bool(row["revisions"] or row["revision"] == "REVIEW_REQUIRED")
+            if row["revision_block"]:
                 row["status"] = "REVISED_BAR"
-                row["warm"] = False
             elif not metrics["warm"]:
                 row["status"] = "INSUFFICIENT_HISTORY"
-            elif observed-max(bars) > 5*86400:
+            elif row["session_check"] != "COMPLETE":
                 row["status"] = "MISSING_SESSION"
             if local:
                 row.update(overlap(local / (symbol+"_D1.csv"), bars, point, signals))
@@ -109,5 +130,6 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
                 "INSUFFICIENT_HISTORY","REVISED_BAR"} else "INVALID_BAR"
         except ConnectionError:
             row["status"] = "TERMINAL_DISCONNECTED"
-    require_fx(rows)
+    if cache is not None:
+        require_fx(rows)
     return rows

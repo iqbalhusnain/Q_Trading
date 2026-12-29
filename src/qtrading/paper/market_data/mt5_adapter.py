@@ -48,20 +48,37 @@ class Adapter:
                     tick_size=s.trade_tick_size, contract=s.trade_contract_size, minimum=s.volume_min,
                     maximum=s.volume_max, step=s.volume_step, visible=s.visible)
 
-    def quote(self, name, now, age, closed=False):
+    def sample(self, name, age, now=None, closed=False):
+        start = time.time() if now is None else now
         tick = self._tick(name)
-        if now is None:
-            now = time.time()
-            closed = weekend(now)
+        end = time.time() if now is None else now
+        data = dict(request_utc=start, ingestion_utc=end, latency_ms=(end-start)*1000)
         if tick is None:
-            return {}, "MARKET_CLOSED" if closed else "STALE_QUOTE"
+            return data, "MISSING_TICK"
         ts = tick.time_msc / 1000
-        data = dict(bid=tick.bid, ask=tick.ask, spread=tick.ask-tick.bid, source_utc=ts, ingestion_utc=now)
-        if not all(math.isfinite(x) for x in data.values()) or not 0 < tick.bid <= tick.ask or ts > now:
-            return {}, "INVALID_QUOTE"
-        if now-ts > age:
-            return data, "MARKET_CLOSED" if closed else "STALE_QUOTE"
+        valid = math.isfinite(tick.bid) and math.isfinite(tick.ask) and 0 < tick.bid <= tick.ask
+        data.update(source_utc=ts, offset_ms=(ts-end)*1000, age_seconds=end-ts, valid=valid)
+        if not valid or not math.isfinite(ts) or ts <= 0:
+            return data, "INVALID_QUOTE"
+        data.update(bid=tick.bid, ask=tick.ask, spread=tick.ask-tick.bid)
+        if ts > end:
+            return data, "FUTURE_QUOTE"
+        if end-ts > age:
+            return data, "MARKET_CLOSED" if closed or (now is None and weekend(end)) else "STALE_QUOTE"
         return data, "READY"
+
+    def quote(self, name, now, age, closed=False):
+        data, reason = self.sample(name, age, now, closed)
+        data["initial_reason"] = reason
+        if reason == "FUTURE_QUOTE" and now is None and data["offset_ms"] <= 3000:
+            time.sleep(data["offset_ms"] / 1000)
+            checked = time.time()
+            data.update(checked_utc=checked, age_seconds=checked-data["source_utc"])
+            if 0 <= data["age_seconds"] <= age:
+                reason = "READY"
+        if reason in ("FUTURE_QUOTE", "MISSING_TICK"):
+            reason = "INVALID_QUOTE" if reason == "FUTURE_QUOTE" else "STALE_QUOTE"
+        return data, reason
 
     def daily(self, name, count):
         rows = self._rates(name, self._daily, 0, count)
@@ -83,11 +100,18 @@ def mapping(symbol, names, configured):
 
 
 def compatible(symbol, spec):
-    return (spec["base"] == symbol[:3] and spec["quote"] == symbol[3:]
+    expected = {"XAUUSD":100, "XAGUSD":5000}.get(symbol, 100000)
+    precision = 3 if symbol.endswith("JPY") or symbol.startswith(("XAU","XAG")) else 5
+    return (spec["contract"] == expected and spec["digits"] == precision
+            and (spec["tick_size"] == spec["point"] or
+                 (symbol == "XAUUSD" and spec["tick_size"] == 10*spec["point"]))
+            and spec["base"] == symbol[:3] and spec["quote"] == symbol[3:]
             and all(math.isfinite(spec[k]) and spec[k] > 0
                     for k in ("point", "tick_size", "contract", "minimum", "maximum", "step"))
             and 0 <= spec["digits"] <= 12 and spec["minimum"] <= spec["maximum"]
-            and spec["step"] <= spec["maximum"]
+            and spec["step"] <= spec["minimum"]
+            and all(math.isclose(spec[k]/spec["step"], round(spec[k]/spec["step"]), abs_tol=1e-8)
+                    for k in ("minimum","maximum"))
             and math.isclose(spec["point"], 10 ** -spec["digits"]))
 
 

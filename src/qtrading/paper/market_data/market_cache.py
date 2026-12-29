@@ -22,7 +22,7 @@ def gaps(bars):
 def open_cache(path):
     c = sqlite3.connect(path)
     names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if names - {"completed_d1", "revisions"}:
+    if names - {"completed_d1", "revisions", "sessions", "decisions"}:
         c.close()
         raise ValueError("Dedicated market cache required")
     c.execute("PRAGMA journal_mode=WAL")
@@ -31,6 +31,9 @@ def open_cache(path):
               "ingested REAL, PRIMARY KEY(symbol,stamp))")
     c.execute("CREATE TABLE IF NOT EXISTS revisions(symbol TEXT, stamp INTEGER, old TEXT, new TEXT, "
               "observed REAL, PRIMARY KEY(symbol,stamp,new))")
+    c.execute("CREATE TABLE IF NOT EXISTS sessions(symbol TEXT PRIMARY KEY, opening INTEGER, observed REAL)")
+    c.execute("CREATE TABLE IF NOT EXISTS decisions(symbol TEXT, version INTEGER, digest TEXT, "
+              "reason TEXT, decided REAL, PRIMARY KEY(symbol,version))")
     return c
 
 
@@ -67,6 +70,7 @@ def refresh(c, api, key, broker, point, now, audit=False):
         if changes:
             c.executemany("INSERT OR IGNORE INTO revisions VALUES (?,?,?,?,?)", changes)
         else:
+            c.execute("INSERT OR REPLACE INTO sessions VALUES (?,?,?)", (key,stamps[-1],now))
             c.executemany("INSERT OR IGNORE INTO completed_d1 VALUES (?,?,?,?)",
                           [(key,t,json.dumps(v),now) for t,v in incoming.items()])
     if changes:
