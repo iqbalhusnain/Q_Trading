@@ -135,3 +135,22 @@ def test_offline_catchup(tmp_path):
             rt.completed(**end)
         assert rt.reconcile()["financial"]["fills"]==0
         assert snapshot(path)["missed"]
+
+def test_staggered_schedules(tmp_path):
+    path=tmp_path/"lab.db"
+    initialize(path,seed(CORE),"mock",synthetic=True)
+    with closing(Runtime(path)) as rt:
+        op,end=frame(600)
+        rt.opening(**op)
+        rt.completed(**end)
+        op,end=frame(601)
+        local=dict.fromkeys(CORE,op["scheduled"])
+        local["USDJPY"]=op["scheduled"]=op["date"]+"T00:00:03Z"
+        rt.opening(**op,local_openings=local)
+        rt.completed(**end)
+        report=snapshot(path)
+        assert len(report["timing"])==2
+        for item in report["timing"]:
+            assert item["scheduled"]==local[item["symbol"]]
+            assert item["latency_seconds"]==(2 if item["symbol"]=="USDJPY" else 5)
+        assert rt.reconcile()["financial"]["max_error_usd"]<=1e-6

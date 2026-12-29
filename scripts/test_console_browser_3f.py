@@ -63,7 +63,7 @@ def exercise(folder,source):
         check("foreign origin",post("pause",st["token"],origin="http://other.invalid")==403)
         check("blocked activation",post("activate",st["token"],"START SIMULATED OBSERVATION")==409)
         check("replay rejected",post("pause",st["token"])==403)
-        for cmd in ("pause","resume","verify","backup","restore"):
+        for cmd in ("pause","resume","verify","backup","verify_backups","restore"):
             check(cmd,post(cmd,state()["token"],"RESTORE COPY")==200)
         check("copy independently reconciled",verify(next((folder/"restored").glob("*.db")),"runtime_lab")==verified)
         with sync_playwright() as p:
@@ -115,4 +115,3 @@ def exercise(folder,source):
 
 if __name__=="__main__":
     with TemporaryDirectory() as tmp:exercise(Path(tmp),Path(sys.argv[1]))
-

@@ -165,7 +165,7 @@ class Runtime:
             self.acct.close()
 
     def opening(self, date, references, ticks, *, scheduled, decision, execution,
-                offline=False, invalid_fx=()):
+                offline=False, invalid_fx=(), local_openings=None):
         paused = self.check()
         last_connection=self.c.execute("SELECT kind FROM runtime_events WHERE kind IN "
                                        "('disconnected','open') ORDER BY id DESC LIMIT 1").fetchone()
@@ -176,6 +176,11 @@ class Runtime:
                 raise RecoveryRequired("previous session not completed")
             return "duplicate"
         t0,td,te = map(instant,(scheduled,decision,execution))
+        local_openings=local_openings or dict.fromkeys(references,scheduled)
+        if (set(local_openings)!=set(references) or not references or
+                any(v[:10]!=date for v in local_openings.values()) or
+                max(map(instant,local_openings.values()))!=t0):
+            raise ValueError("invalid instrument opening schedule")
         if self.run==INACTIVE:
             started=self.c.execute("SELECT start_utc FROM runtime_control").fetchone()[0]
             if not started or td<instant(started):
@@ -196,7 +201,7 @@ class Runtime:
                 bar = len(inst.close)
                 quotes = sorted(ticks.get(sym,[]),key=lambda t:instant(t["seen"]))
                 tick = next((t for t in quotes if usable(t,td,te,t0)),None)
-                q = opens[sym] = dict(open=ref, bar=bar, ts_utc=execution, candidates=quotes)
+                q = opens[sym] = dict(open=ref, bar=bar, ts_utc=execution, candidates=quotes,scheduled=local_openings[sym])
                 st = inst.st
                 due = st.scheduled_exit_bar is not None and st.position_qty and bar>=st.scheduled_exit_bar
                 if not tick or sym in invalid_fx:
@@ -241,7 +246,7 @@ class Runtime:
                        risk_block=bool(paused or offline or invalid_fx),offline=offline,
                        misses=misses,close_ts=date+"T23:59:59Z",timing=timings)
             for miss in misses:
-                miss.update(scheduled=scheduled,detected=execution)
+                miss.update(scheduled=local_openings[miss["symbol"]],detected=execution)
             for a in accepted:
                 q=opens[a.symbol]
                 ref=q["open"]
@@ -252,14 +257,14 @@ class Runtime:
                 signal=last.get("signal_observed",confirm)
                 if not instant(confirm)<=instant(signal)<=td:
                     raise ValueError("signal not yet observed")
-                original_due=scheduled
+                original_due=q["scheduled"]
                 st=coord.instruments[a.symbol].st
                 due_index=expired_flip(st) or st.scheduled_exit_bar
                 if a.is_exit and due_index is not None and a.bar>due_index:
                     due_date=coord.instruments[a.symbol].dates[due_index]
                     original=json.loads(self.c.execute(
                         "SELECT inputs_json FROM session_inputs WHERE trading_date=?",(due_date,)).fetchone()[0])
-                    original_due=original["scheduled"]
+                    original_due=original["opens"][a.symbol].get("scheduled",original["scheduled"])
                     ref=original["opens"][a.symbol]["open"]
                 timings.append(dict(symbol=a.symbol,action=a.action,signal_observed=signal,
                     confirmed=confirm,scheduled=original_due,decision=decision,first_quote=q["seen"],
@@ -350,14 +355,14 @@ class Runtime:
             prior=json.loads(self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",
                              (coord.instruments[symbol].dates[-1],)).fetchone()[0])
             ref=q["open"]
-            scheduled=day["scheduled"]
+            scheduled=q.get("scheduled",day["scheduled"])
             state=coord.instruments[symbol].st
             due=expired_flip(state) or state.scheduled_exit_bar
             if q["bar"]>due:
                 old=json.loads(self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",
                               (coord.instruments[symbol].dates[due],)).fetchone()[0])
                 ref=old["opens"][symbol]["open"]
-                scheduled=old["scheduled"]
+                scheduled=old["opens"][symbol].get("scheduled",old["scheduled"])
             diff=action.price-ref
             timing=dict(symbol=symbol,action="exit",signal_observed=prior["signal_observed"],
                         confirmed=prior["confirmed"],scheduled=scheduled,decision=day["decision"],

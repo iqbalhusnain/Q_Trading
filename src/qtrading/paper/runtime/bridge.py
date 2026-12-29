@@ -104,7 +104,7 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
                     if not found:
                         for miss in day["misses"]:
                             k=miss["symbol"]
-                            if miss["exit_due"] and k in rows and rows[k]["status"]=="READY" and str(date(current[k]))==d:
+                            if miss.get("exit_due") and k in rows and rows[k]["status"]=="READY" and str(date(current[k]))==d:
                                 for tick in quote(k):
                                     rt.overdue_quote(k,tick,stamp(clock()))
                         return "awaiting successor"
@@ -122,31 +122,31 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
                         break
             if not upcoming:
                 return "caught up"
-            t=min(upcoming)
-            d=str(date(t))
-            if any(str(date(k))==d and k!=t for k in upcoming):
-                return "mixed opening times require review"
-            group=upcoming[t]
-            past=all(current[s]!=t for s in group)
+            d=str(date(min(upcoming)))
+            local={s:k for k,syms in upcoming.items() if str(date(k))==d for s in syms}
+            t=max(local.values())
+            group=sorted(local)
+            past=all(current[s]!=local[s] for s in group)
             blocked=[s for s in group if rows[s]["status"]!="READY"]
             if blocked and not past and clock()-t<300:
                 return "awaiting validation"
             refs={}
             for s in group:
-                if t in histories[s]:
-                    refs[s]=histories[s][t][0]
+                if local[s] in histories[s]:
+                    refs[s]=histories[s][local[s]][0]
                 else:
                     bar=api.daily(rows[s]["broker"],1)[-1]
-                    if int(bar["time"])!=t or not 0<float(bar["open"])<float("inf"):
+                    if int(bar["time"])!=local[s] or not 0<float(bar["open"])<float("inf"):
                         raise ValueError("rollover during observation")
                     refs[s]=float(bar["open"])
             decision=stamp(clock())
-            ticks={s:quote(s) for s in group if s not in blocked and current[s]==t}
+            ticks={s:quote(s) for s in group if s not in blocked and current[s]==local[s]}
             if not past and clock()-t<300 and any(not v for v in ticks.values()):
                 return "awaiting executable quotes"
             execution=stamp(clock())
             result=rt.opening(d,refs,ticks,scheduled=stamp(t),decision=decision,execution=execution,
-                              offline=offline or past or clock()-t>=300,invalid_fx=blocked)
+                              local_openings={s:stamp(v) for s,v in local.items()},
+                              offline=offline or past or clock()-min(local.values())>=300,invalid_fx=blocked)
             if result!="ok":
                 return result
             ack(group,d)

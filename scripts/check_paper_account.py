@@ -302,13 +302,15 @@ class Replay:
                 "runtime clock order")
         require(len(day["timing"])==len(day["intents"]),"timing cardinality")
         for sym,q in day["opens"].items():
+            opening=q.get("scheduled",day["scheduled"])
+            require(opening[:10]==day["date"] and instant(opening)<=start,"invalid instrument schedule")
             self.check("local opening index",q["bar"],len(self.local_dates[sym]))
             require(day["date"]>self.local_dates[sym][-1],"repeated opening")
         for m in day["misses"]:
             if m.get("exit_due"):
                 symbol=m["symbol"]
                 require(symbol in self.active,"unowned overdue exit")
-                self.overdue.setdefault(symbol,(day["scheduled"],day["opens"][symbol]["open"]))
+                self.overdue.setdefault(symbol,(day["opens"][symbol].get("scheduled",day["scheduled"]),day["opens"][symbol]["open"]))
         for a,t in zip(day["intents"],day["timing"]):
             require(not day["risk_block"] or a["action"]=="exit","forbidden risk increase")
             sym=a["symbol"]
@@ -325,7 +327,7 @@ class Replay:
             confirmation,signal=self.last_confirmation.get(sym,(day["scheduled"],day["scheduled"]))
             require(instant(confirmation)<=instant(signal)<=decision,"signal not yet known")
             price=tick["ask" if a["side"]=="buy" else "bid"]
-            due,ref=day["scheduled"],q["open"]
+            due,ref=q.get("scheduled",day["scheduled"]),q["open"]
             if a["action"]=="exit":
                 due,ref=self.overdue.pop(sym,(due,ref))
             delta=price-ref

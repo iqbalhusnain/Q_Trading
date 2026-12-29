@@ -305,3 +305,7 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 
 ## 3F.6 - deployment
 - Installed pinned dependencies using INSTALL.cmd in the dedicated 3.13 venv. pip check passed. Windows Time still stopped and CADJPY still awaiting a subsequent completed observation. Startup verification and final evidence pending.
+
+## 3F.7 - integration checkpoint
+- START, CHECK and STOP ran from the Windows deployment. The real read-only console connected on three polls with 26, 23 and 25 valid symbols. No prospective DB. Final poll rejected future EURJPY and GBPUSD ticks. Host behind by about 3.23 seconds and CADJPY still under review.
+- Chromium rerun passed 34 checks including independent restore and every daily ledger row. Thirty-five runtime and application tests passed including staggered local opening timestamps. Full rerun underway.

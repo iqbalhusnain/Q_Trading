@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import logging
+import re
 from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
@@ -67,8 +68,13 @@ def synchronized():
     try:
         q=subprocess.run(["w32tm","/query","/status"],capture_output=True,timeout=5)
         text=q.stdout.decode(errors="replace")
-        return (q.returncode==0 and "Leap Indicator: 0" in text and "Local CMOS" not in text
-                and "Source:" in text and "Last Successful Sync Time:" in text)
+        if (q.returncode or "Leap Indicator: 0" not in text or "Local CMOS" in text or
+                "Source:" not in text or "Last Successful Sync Time:" not in text):
+            return False
+        check=subprocess.run(["w32tm","/stripchart","/computer:time.windows.com","/samples:3","/dataonly"],
+                             capture_output=True,timeout=15)
+        offsets=re.findall(r"([+-]\d+\.\d+)s",check.stdout.decode(errors="replace"))
+        return check.returncode==0 and len(offsets)==3 and all(abs(float(x))<1 for x in offsets)
     except (OSError,subprocess.TimeoutExpired):
         return False
 
@@ -92,6 +98,11 @@ class Console:
         self.error=""
         self.task="Inactive"
         self.last=None
+        self.last_check=None
+        self.last_sync=None
+        self.last_poll=None
+        self.next_poll=None
+        self.inventory={}
         self.offline=True
         self.tested=qualified() and not lab
         self.terminal=os.environ.get("QTRADING_TERMINAL",r"C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe")
@@ -104,6 +115,7 @@ class Console:
     def verify(self):
         try:
             self.last=validate(self.db,self.run)["financial"]
+            self.last_check=stamp(time.time())
         except Exception:
             self.controls["suspended"]=True
             publish(self.state,self.controls)
@@ -116,6 +128,7 @@ class Console:
         while not self.stop.is_set():
             self.wake.clear()
             try:
+                self.next_poll=None
                 self.task="Synchronizing"
                 report=Monitor(self.root,self.terminal,"DRY_RUN").poll()
                 self.clock=synchronized()
@@ -123,16 +136,24 @@ class Console:
                     self.health=report
                     self.samples=(self.samples+[report])[-3:]
                     self.task="Monitoring"
-                    self.error=""
+                    if not self.controls["suspended"]:
+                        self.error=""
                     connected=report["status"]=="CONNECTED"
+                    if connected:
+                        self.last_sync=report["observed"]
+                    if self.last_poll is not None and time.time()-self.last_poll>300:
+                        self.offline=True
+                    self.last_poll=time.time()
                     if self.db.exists() and not self.controls["suspended"]:
                         with closing(read(self.db)) as c:
                             active=c.execute("SELECT mode FROM runtime_control").fetchone()[0]=="PAPER_ACTIVE"
-                        if active and connected and self.clock and qualified():
+                        if active and connected and self.clock and qualified() and not self.stop.is_set():
                             with closing(Adapter()) as api:
                                 if not api.connect(self.terminal):
                                     raise ConnectionError
                                 with closing(Runtime(self.db,self.store,prospective=True)) as runtime:
+                                    if self.controls["paused"] and not runtime.check():
+                                        runtime.control("pause")
                                     self.task=deliver(self.root,runtime,report,api,self.offline)
                                 self.verify()
                     self.offline=not (connected and self.clock)
@@ -142,6 +163,7 @@ class Console:
                 self.offline=True
                 self.samples=[]
                 logging.exception("poll")
+            self.next_poll=stamp(time.time()+60)
             self.wake.wait(60)
 
     def action(self,command,phrase=""):
@@ -155,7 +177,7 @@ class Console:
                     return "Synchronization already running"
                 self.wake.set()
             elif command=="activate":
-                if self.lab or any(self.controls.values()) or self.db.exists():
+                if self.lab or any(self.controls.values()) or self.db.exists() or self.task!="Monitoring":
                     raise PermissionError
                 activate(self.root,self.samples,self.clock and synchronized(),self.tested and qualified(),phrase)
                 self.verify()
@@ -173,6 +195,15 @@ class Console:
             elif command=="backup" and self.db.exists():
                 self.verify()
                 backup(self.db,self.store,self.run)
+            elif command=="verify_backups":
+                for path in self.store.glob("paper-*"):
+                    try:
+                        verify_backup(path,self.run)
+                        self.inventory[path.name]="Verified "+stamp(time.time())
+                    except Exception:
+                        self.inventory[path.name]="INVALID"
+                if "INVALID" in self.inventory.values():
+                    return "Backup integrity failure. Inspect inventory."
             elif command=="restore" and phrase=="RESTORE COPY":
                 folder=sorted(self.store.glob("paper-*"))[-1]
                 restore(folder,self.root/"restored"/(uuid.uuid4().hex+".db"),self.run)
@@ -199,6 +230,21 @@ class Console:
                         if mark and mark["position_quantity"]==pos["quantity"] and mark["ts_utc"]>=pos["updated_at_utc"]:
                             pos.update(liquidation=mark["liquidation_mark"],unrealized_usd=mark["unrealized_pnl_usd"],
                                 notional_usd=abs(pos["quantity"]*pos["multiplier"]*mark["liquidation_mark"]*mark["quote_to_usd_rate"]))
+                    prices={}
+                    for raw, in db.execute("SELECT inputs_json FROM session_inputs UNION ALL SELECT raw FROM runtime_open"):
+                        batch=json.loads(raw)
+                        for part in [batch,*batch.get("followups",[])]:
+                            for symbol,opening in part["opens"].items():
+                                if "ask" in opening:
+                                    prices[symbol,part["execution"]]=opening["ask"]-opening["bid"]
+                    for event in snap["timing"]:
+                        event["spread"]=prices.get((event["symbol"],event["executed"]))
+                    regimes={(r["symbol"],r["signal_bar"]):str(r["er_t"])+" / "+str(r["vol_t"])
+                             for r in snap["signals"]}
+                    for parent in snap["completed"]:
+                        parent["regime"]=regimes.get((parent["symbol"],parent["signal_bar"]),"Unknown")
+                        if parent["original_allocated_usd"]:
+                            parent["parent_return_pct"]=100*parent["total_return_usd"]/parent["original_allocated_usd"]
                     snap["quarantine"]=[dict(r) for r in db.execute("SELECT * FROM accounting_incidents")]
                     snap["events"]=[dict(r) for r in db.execute("SELECT ts,kind FROM runtime_events ORDER BY id DESC LIMIT 80")]
                     snap["fills"]=[dict(r) for r in db.execute("SELECT symbol,parent_id,execution_ts_utc,side,qty,price,realized_pnl_usd FROM fills ORDER BY id")]
@@ -209,7 +255,8 @@ class Console:
             if (self.root/"monitor.sqlite").exists():
                 with closing(read(self.root/"monitor.sqlite")) as c:
                     issues=[dict(r) for r in c.execute("SELECT * FROM health WHERE status!='CONNECTED' OR ready<28 ORDER BY rowid DESC LIMIT 30")]
-            return dict(tested=self.tested,issues=issues,lab=self.lab,account=snap,market=rows,connection=self.health["status"],
+            return dict(last_check=self.last_check,last_sync=self.last_sync,next_poll=self.next_poll,
+                inventory=self.inventory,tested=self.tested,issues=issues,lab=self.lab,account=snap,market=rows,connection=self.health["status"],
                 ready=self.health["ready"],operational=eligible(self.samples,self.clock,self.tested,time.time()) and not any(self.controls.values()),
                 observed=self.health.get("observed"),error=self.error,clock=self.clock,controls=self.controls,
                 task=self.task,uptime=int(time.monotonic()-self.started),verified=self.last,backups=backups,
@@ -334,4 +381,3 @@ def main():
 
 if __name__=="__main__":
     main()
-
