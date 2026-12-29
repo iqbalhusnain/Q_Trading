@@ -1,0 +1,30 @@
+module,case,seconds,status
+tests.test_application,test_gate,0.001,PASS
+tests.test_application,test_isolated_activation,15.213,PASS
+tests.test_mt5_market_data,test_safety_boundary,0.024,PASS
+tests.test_mt5_market_data,test_safety_privacy_reconnect,0.002,PASS
+tests.test_mt5_market_data,test_safety_account_isolation,0.165,PASS
+tests.test_mt5_market_data,test_changed_bar_stays_blocked,0.043,PASS
+tests.test_paper_exposure_controls,test_risk_reducing_liquidation_not_blocked_by_unrelated_missing_mark[bad_mark0],0.166,PASS
+tests.test_paper_exposure_controls,test_risk_reducing_liquidation_not_blocked_by_unrelated_missing_mark[bad_mark1],0.151,PASS
+tests.test_paper_exposure_controls,test_risk_reducing_liquidation_not_blocked_by_unrelated_missing_mark[bad_mark2],0.155,PASS
+tests.test_paper_history,test_causal_imputation_and_future_mutation,0.142,PASS
+tests.test_paper_runtime,test_locked_and_inactive,0.034,PASS
+tests.test_paper_runtime,test_emergency,1.840,PASS
+tests.test_paper_runtime,test_timing_tamper,0.955,PASS
+tests.test_paper_runtime,test_no_broker_capability,0.869,PASS
+tests.test_paper_runtime,test_empty_monitor_disconnect_is_read_only,0.041,PASS
+tests.test_strategy_execution,test_boundary_shared_open_and_blocked_signal,0.012,PASS
+tests.test_application,test_gate,0.001,PASS
+tests.test_application,test_isolated_activation,16.823,PASS
+tests.test_paper_runtime,test_locked_and_inactive,0.039,PASS
+tests.test_paper_runtime,test_emergency,2.650,PASS
+tests.test_paper_runtime,test_timing_tamper,0.880,PASS
+tests.test_paper_runtime,test_no_broker_capability,1.490,PASS
+tests.test_paper_runtime,test_empty_monitor_disconnect_is_read_only,0.031,PASS
+browser,duplicate startup,,PASS
+browser,missing token,,PASS
+browser,foreign origin,,PASS
+browser,blocked activation,,PASS
+browser,replay rejected,,PASS
+browser,shutdown,,PASS

@@ -1,0 +1,38 @@
+module,case,seconds,status
+tests.test_application,test_recover[MISSING_FX],0.177,PASS
+tests.test_application,test_recover[STALE_QUOTE],0.160,PASS
+tests.test_application,test_recover[REVISED_BAR],0.145,PASS
+tests.test_application,test_bridge,7.697,PASS
+tests.test_application,test_gate,0.001,PASS
+tests.test_application,test_isolated_activation,16.823,PASS
+tests.test_application,test_cross_utc,1.659,PASS
+tests.test_application,test_offline_catchup,2.940,PASS
+tests.test_application,test_staggered_schedules,3.356,PASS
+tests.test_application,test_monitor_nonfinite_and_expired,0.152,PASS
+tests.test_application,test_changed_history_blocks_init,0.030,PASS
+tests.test_paper_runtime,test_locked_and_inactive,0.039,PASS
+tests.test_paper_runtime,test_initialization,13.512,PASS
+tests.test_paper_runtime,test_quote_latency_and_duplicate,5.045,PASS
+tests.test_paper_runtime,test_missed_entry[shutdown],1.171,PASS
+tests.test_paper_runtime,test_missed_entry[paused],1.148,PASS
+tests.test_paper_runtime,test_missed_entry[invalid_fx],1.184,PASS
+tests.test_paper_runtime,test_missed_entry[future],1.374,PASS
+tests.test_paper_runtime,test_missed_entry[missing],2.190,PASS
+tests.test_paper_runtime,test_recovery_backup,1.276,PASS
+tests.test_paper_runtime,test_disconnect_weekend_shutdown,1.087,PASS
+tests.test_paper_runtime,test_emergency,2.650,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE daily_equity SET equity_usd=0],1.337,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE strategy_states SET state_json='{}'],1.385,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE runtime_seed SET checksum='bad'],1.046,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE positions SET quantity=10],1.236,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE fills SET execution_ts_utc='2000-01-01'],1.008,PASS
+tests.test_paper_runtime,test_timing_tamper,0.880,PASS
+tests.test_paper_runtime,test_end_to_end,86.851,PASS
+tests.test_paper_runtime,test_persisted_outage_before_open,2.110,PASS
+tests.test_paper_runtime,test_no_broker_capability,1.490,PASS
+tests.test_paper_runtime,test_disputed_fx_rejected,0.001,PASS
+tests.test_paper_runtime,test_no_predecision_fill,1.296,PASS
+tests.test_paper_runtime,test_same_session_exit_on_reconnection,9.904,PASS
+tests.test_paper_runtime,test_unavailable_flip_quote_only_reduces_risk,13.567,PASS
+tests.test_paper_runtime,test_unexpected_process_death_after_execution,5.857,PASS
+tests.test_paper_runtime,test_empty_monitor_disconnect_is_read_only,0.031,PASS

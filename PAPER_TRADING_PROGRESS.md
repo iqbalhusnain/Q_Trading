@@ -313,3 +313,8 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 ## 3F.7 - hardening checkpoint
 - All 37 application and runtime cases passed. Checks include reopening after a held FX observation, no late re-entry, rejected changed history, invalid numeric fields and expired sessions. The initialization gate rechecks all approved cache digests.
 - Expanded Chromium checks exposed omitted reversal contribution for no-flip parents. Corrected the reporting and export logic and compared both components with the fills. No account rows changed. Final suite and evidence pending.
+
+## 3F.8 - local Windows release, 29 December 2026
+- Engineering PASS for the tested application. Operational BLOCKED. No prospective account or activation. See FINAL_PAPER_TRADING_READINESS.md and results/paper_trading_3f.
+- Full pytest 477 passed with two warnings. Final targeted run 37 passed, including three later cases. All 294 corruptions detected and 52 browser checks passed. Zero daily discrepancy over 70 synthetic sessions.
+- Installed 3.13 environment recognized the release build. Server stopped after verification. Three console dry-run checks yielded 26, 23 and 25 ready. Restore trusted clock synchronization and confirm CADJPY after a later completed session. Require fresh checks and separate explicit consent before observation.

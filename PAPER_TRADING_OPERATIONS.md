@@ -1,0 +1,104 @@
+# Operating the local paper console
+
+## Boundaries
+
+The process binds only to 127.0.0.1:8765. Keep the machine and user profile
+private. Do not expose this service via port forwarding or a reverse proxy.
+The UI requires a matching host and origin, a rotating single-use header and
+a bounded request body for mutations. This defends against browser request
+forgery and replay. It is not a security boundary against other programs
+running as the same Windows user. The settings screen can request simulated
+observation only. The MT5 adapter has no broker trade interface.
+
+The default installation is inactive. Applications started with --lab use
+sample.db in a separate disposable directory and never start the MT5 worker.
+The 3E standalone monitor still rejects direct PAPER_ACTIVE selection.
+The 3F console alone coordinates the gate and monitor. It never takes a real
+account identifier or password.
+
+## Data and execution
+
+* feed.sqlite stores private completed D1 observations, revision decisions
+  and broker opening witnesses. A later instrument-local opening confirms
+  the preceding candle. Never edit a candle or delete a disputed row.
+* monitor.sqlite records health and the symbol/opening journal. Observation
+  is independent of validation. A blocked opening may validate later.
+  A superseded opportunity expires. The initial witness is a baseline,
+  not an instruction to enter a historical trade. Delivery acknowledgments
+  follow the financial commit. The monitor may show them one poll later.
+* The account database paper.db is authoritative. Its runtime_open record
+  and session_inputs determine the next step after an interruption.
+  Reopening restores strategy state and holding counters. If the account
+  committed before the monitor recorded its acknowledgment, redelivery
+  reads the committed opening. No second opening is inserted.
+* The financial consumer uses StrategyCInstrument, JournalCoordinator
+  (the persistent PortfolioCoordinator), PortfolioAccount and the independent
+  verifier. A shared batch preserves the local scheduled times and waits
+  for the latest participating open. The D1 opening bid is a reference.
+  A separate read obtains eligible bid/ask quotes after the decision.
+  The financial date is the opening's UTC date. The canonical daily mark
+  label remains 23:59:59 UTC. Confirmation, observation and execution have
+  their own timestamps, including fills crossing UTC midnight.
+* Session tracking uses only the participating instruments. A missing
+  successor for an already opened instrument delays finalizing the batch.
+  Unknown or disputed source history can hold the entire consumer.
+  Different holidays can therefore delay dependent processing. There is
+  no synthetic holiday candle. Closed missed sessions can restore history
+  without entry quotes. A known outage blocks new entries. A fresh
+  eligible quote can close an overdue position. An elapsed opening window
+  of 300 seconds also suppresses new risk. Do not restart to chase a fill.
+* The polling loop waits 60 seconds after the preceding synchronization.
+  Actual intervals include terminal latency, history inspection, causal
+  waits and verification. The first observable quote is the first valid
+  sample obtained by the financial consumer, not every market tick.
+* health.json is an atomic report. controls.json retains operator holds.
+  console.log rotates locally. Logs, databases, restored copies and backups
+  must stay outside Git.
+
+## Gate and change control
+
+Before any future activation require separate operator authorization.
+There is no unattended first activation. The gate needs three connected,
+ordered samples with the same approved histories and mappings, all 28
+symbols ready, causal quotes, FX, indicators and complete sessions. The
+last sample must be less than 60 seconds old and the first less than
+600 seconds old. The four previously disputed histories need digest-bound
+approval. The clock check requires a synchronized English-language Windows
+Time status and three successful reference measurements below one second
+in absolute offset. Localized output or an unreachable time source can
+block this check.
+
+The release summary binds successful tests to a normalized source digest.
+Changes to code or pinned configuration require a fresh validation record.
+This digest detects changes and is not a cryptographic signature of origin.
+The console also checks emergency and pause flags and requests a typed
+confirmation. A new staging database is initialized from completed history
+only, independently verified, backed up online, checked flat at USD 100,000
+and checked again for eligibility. It publishes to an unused destination
+only after recording an immutable UTC start and verifying the activation.
+A subsequent launch of an already activated account restores its existing
+authorization and controls. It does not reset or start a new account.
+
+## Incidents and recovery
+
+1. If market data are suspect, pause entries. Check the reported symbols,
+   timestamps, FX sources and revision decisions. If accounting is suspect,
+   use emergency suspension and stop the console. Do not resume through an
+   unresolved incident or manually edit flags, timestamps or SQLite tables.
+2. Run independent reconciliation from the console when the account is
+   accessible. Failed verification persists suspension. Preserve the
+   complete database, WAL, shared-memory file and logs. Do not delete a
+   live WAL or copy only the main database as a backup.
+3. For a healthy account create a verified backup using the console or
+   BACKUP_PAPER_ACCOUNT.cmd while the server is running. The runtime also
+   backs up after completed daily verification. Check inventory before
+   use. Retention follows the 3C.5 backup policy.
+4. Restore newest requires typing RESTORE COPY. The result is an independently
+   verified new file in restored. Nothing replaces the current account.
+   To select another backup or investigate an unavailable source, follow
+   PAPER_BACKUP_AND_RESTORE_GUIDE.md. Keep the original under review.
+   Replacing a production account is intentionally outside the UI.
+5. Do not grant a disputed history approval via a database editor. Follow
+   MT5_REVISION_POLICY.md on a separate candidate. Preserve prior versions
+   and ensure the console's private working cache is the reviewed version
+   before requesting another gate check.

@@ -1,0 +1,47 @@
+{
+  "build": "18968bb52ff44ef3bbe0c8d595c15c9d975444daa3fe714b4cbc8f94f419fbbb",
+  "engineering": "PASS",
+  "operational": "BLOCKED",
+  "activated": false,
+  "tests": 477,
+  "passed": 477,
+  "full_seconds": 1088.745,
+  "targeted": 37,
+  "targeted_failed": 0,
+  "browser": 52,
+  "browser_failed": 0,
+  "corruption": 294,
+  "daily_rows": 70,
+  "maximum_dashboard_error_usd": 0.0,
+  "terminal": [
+    {
+      "ts": "2026-12-29T12:32:51Z",
+      "mode": "DRY_RUN",
+      "status": "CONNECTED",
+      "ready": 26
+    },
+    {
+      "ts": "2026-12-29T12:35:03Z",
+      "mode": "DRY_RUN",
+      "status": "CONNECTED",
+      "ready": 23
+    },
+    {
+      "ts": "2026-12-29T12:37:22Z",
+      "mode": "DRY_RUN",
+      "status": "CONNECTED",
+      "ready": 25
+    }
+  ],
+  "unready": [
+    "CADJPY",
+    "EURJPY",
+    "GBPUSD"
+  ],
+  "metrics": {
+    "startup_seconds": "7.125869499999681",
+    "browser_seconds": "0.4643642000010004",
+    "state_seconds": "0.1692408999952022",
+    "rss_mib": "195.0"
+  }
+}
