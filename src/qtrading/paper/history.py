@@ -145,7 +145,7 @@ class JournalCoordinator(PortfolioCoordinator):
         self.checkpoint(audit["closes"])
         self._seen_open_events.clear()
 
-    def restore_history(self, market):
+    def restore_history(self, market, deferred=()):
         run = self.account.account_run_id
         for s, raw in self.account.conn.execute(
                 "SELECT symbol,state_json FROM strategy_states WHERE account_run_id=?", (run,)):
@@ -157,29 +157,34 @@ class JournalCoordinator(PortfolioCoordinator):
             if hashlib.sha256(raw.encode()).hexdigest() != checksum:
                 raise ValueError(f"corrupt history on {date}")
             day = json.loads(raw)
-            market.update(date, day["closes"])
-            for s, q in day["closes"].items():
-                inst = self.instruments[s]
-                op = day["opens"][s]
-                er, vol, signals, transitions = day["deltas"][s]
-                inst.dates.append(date)
-                inst.open.append(op["open"])
-                inst.close.append(q["bid"])
-                inst.spread.append(op["spread"])
-                inst.er.append(math.nan if er is None else er)
-                inst.vol.append(math.nan if vol is None else vol)
-                inst.signals.extend(signals)
-                inst.st.transition_history.extend(transitions)
-                inst._max_seen_bar = op["bar"]
-                ids = inst.st.processed_event_ids
-                ids.append(f"{s}|bar_close|{op['bar']}|0")
-                if len(ids) > 5000:
-                    del ids[:-2000]
+            self.restore_bars(market,date,day)
             count += 1
+        for day in deferred:
+            self.restore_bars(market,day["date"],day)
         for s, inst in self.instruments.items():
             if len(inst.close) != inst.st.last_processed_completed_bar + 1:
                 raise ValueError(f"{s}: inconsistent checkpoint")
         return count
+
+    def restore_bars(self,market,date,day):
+        market.update(date, day["closes"])
+        for s, q in day["closes"].items():
+            inst = self.instruments[s]
+            op = day["opens"][s]
+            er, vol, signals, transitions = day["deltas"][s]
+            inst.dates.append(date)
+            inst.open.append(op["open"])
+            inst.close.append(q["bid"])
+            inst.spread.append(op["spread"])
+            inst.er.append(math.nan if er is None else er)
+            inst.vol.append(math.nan if vol is None else vol)
+            inst.signals.extend(signals)
+            inst.st.transition_history.extend(transitions)
+            inst._max_seen_bar = op["bar"]
+            ids = inst.st.processed_event_ids
+            ids.append(f"{s}|bar_close|{op['bar']}|0")
+            if len(ids) > 5000:
+                del ids[:-2000]
 
     def finish(self):
         super().persist_strategy_states(manage_tx=False)

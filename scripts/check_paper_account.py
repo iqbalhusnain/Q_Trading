@@ -198,11 +198,19 @@ class Replay:
             self.mark(day)
             previous = day
         if self.runtime:
-            for raw,checksum in self.conn.execute("SELECT raw,checksum FROM runtime_open"):
+            for offset,(key,raw,checksum) in enumerate(self.conn.execute(
+                    "SELECT id,raw,checksum FROM runtime_open ORDER BY id=1,id")):
                 self.check("runtime_open checksum",hashlib.sha256(raw.encode()).hexdigest(),checksum)
                 day=json.loads(raw)
-                self.check("runtime_open bar",day["bar"],len(sessions))
+                self.check("runtime_open bar",day["bar"],len(sessions)+offset)
                 self.runtime_batches(day,previous)
+                if key!=1:
+                    self.check("deferred identity",key,day["bar"]+2)
+                    require(set(day["closes"])<=set(day["opens"]),"unknown partial close")
+                    if day["closes"]:
+                        partial=dict(day,opens={s:day["opens"][s] for s in day["closes"]})
+                        self.historical_session(partial,previous,day["bar"],day["date"])
+                        previous=partial
         if checkpoint and self.historical and ("partial_flip",) in self.tables["account_config"]:
             self.context = "partial_flip"
             day = json.loads(self.match("account_config", ("partial_flip",))["value_json"])
@@ -271,11 +279,32 @@ class Replay:
                         batch["scheduled"]==seen[s]["scheduled"] and
                         last<instant(batch["timing"][0]["first_quote"]),"invalid overdue retry")
             self.runtime_timing(batch,previous)
-            batch["fx_closes"]=previous["fx_closes"]
-            self.decision(batch,previous,day["date"])
-            self.execute(batch,previous)
+            # Later confirmations can be present in the final ledger but
+            # were unavailable when the earlier batch was sized.
+            cutoff=instant(batch["decision"] if batch.get("kind")=="opening" or batch is first
+                           else batch["execution"])
+            available=dict(previous,closes={},observed={},fx_closes={})
+            for sym,history in self.observations.items():
+                when,date,quote=next(row for row in reversed(history) if row[0] is None or row[0]<=cutoff)
+                available["closes"][sym]=quote
+                available["observed"][sym]=date
+                available["fx_closes"][sym]=quote["bid"]
+            batch["fx_closes"]=available["fx_closes"]
+            self.decision(batch,available,day["date"])
+            self.execute(batch,available)
             last=instant(batch["execution"])
         require(set(seen)==set(day["opens"]),"missing instrument batch")
+        if "boundary" in day:
+            snap=day["boundary"]
+            self.check("boundary cash",snap["cash"],self.cash)
+            self.check("boundary realized",snap["realized"],self.realized)
+            self.check("boundary positions",{s:(p["quantity"],p["avg_entry_price"],p["multiplier"])
+                for s,p in snap["positions"].items() if p["quantity"]},
+                {s:(q,p,multiplier(s)) for s,(_,q,p) in self.active.items()})
+            require(day["local_confirmed"].keys()==day["closes"].keys(),"local confirmations")
+            for ts in day["local_confirmed"].values():
+                require(instant(ts)>max(last,instant(day["close_ts"])) and
+                        instant(ts)<=instant(day.get("confirmed",ts)),"local confirmation order")
         if "confirmed" in day:
             require(instant(day["confirmed"])>last,"confirmation precedes execution")
 
@@ -310,6 +339,7 @@ class Replay:
             day["observed"][sym]=date
             day["fx_closes"][sym]=price
         day["close_ts"]=max(day["observed"].values())+"T23:59:59Z"
+        self.observations={s:[(None,day["observed"][s],q)] for s,q in day["closes"].items()}
         return day
 
     def runtime_timing(self,day,previous):
@@ -377,9 +407,13 @@ class Replay:
             buffers["signals"].extend(signals)
             buffers["transition_history"].extend(transitions)
             if self.runtime:
-                require(instant(day["signal_observed"])>=instant(day["confirmed"])>instant(day["close_ts"]),
-                        "runtime confirmation")
-                self.last_confirmation[sym]=day["confirmed"],day["signal_observed"]
+                local=day.get("local_confirmed",{}).get(sym)
+                confirmed=local or day["confirmed"]
+                signal=local or day["signal_observed"]
+                require(instant(signal)>=instant(confirmed)>instant(day["close_ts"]),"runtime confirmation")
+                self.last_confirmation[sym]=confirmed,signal
+                self.observations[sym].append((instant(confirmed),date,
+                    {k:day["closes"][sym][k] for k in ("bid","ask")}))
                 price=day["closes"][sym]
                 require(0<price["bid"]<=price["ask"], "runtime close")
                 self.check("closing spread",price["ask"]-price["bid"],q["spread"])

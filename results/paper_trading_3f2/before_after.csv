@@ -1,0 +1,5 @@
+revision,restart,first_poll,first_fills,first_valuations,second_poll,second_fills,second_valuations,missed,status
+9bf0fe9,False,awaiting successor,0,0,opened,1,1,EURUSD offline,FAIL
+9bf0fe9,True,awaiting successor,0,0,opened,1,1,EURUSD offline,FAIL
+3F.2,False,opened,1,0,opened,2,1,none,PASS
+3F.2,True,opened,1,0,opened,2,1,none,PASS

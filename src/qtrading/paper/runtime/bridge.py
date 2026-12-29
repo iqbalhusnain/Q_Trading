@@ -98,12 +98,35 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
             if status!="READY":
                 return []
             return [dict(bid=tick["bid"],ask=tick["ask"],source=stamp(tick["source_utc"]),seen=stamp(clock()))]
+        def confirmed(day):
+            closes={}
+            for s in day["opens"].keys()-day.get("closes",{}).keys():
+                for t,(o,h,l,c,spread) in histories.get(s,{}).items():
+                    if str(date(t))==day["date"]:
+                        if o!=day["opens"][s]["open"]:
+                            raise ValueError("opening revision")
+                        closes[s]=dict(bid=c,ask=c+spread,low=l,high=h)
+            return closes
+
         while True:
-            pending=rt.c.execute("SELECT raw FROM runtime_open").fetchone()
+            deferred=rt.deferred()
+            for prior in deferred:
+                ready=confirmed(prior)
+                if ready:
+                    rt.advance_local(prior,ready,stamp(clock()))
+                    break
+            else:
+                ready=None
+            if ready:
+                continue
+            pending=rt.c.execute("SELECT raw FROM runtime_open WHERE id=1").fetchone()
             day=json.loads(pending[0]) if pending else None
             upcoming={}
             for s,t in current.items():
                 last=rt.coord.instruments[s].dates[-1]
+                for prior in deferred:
+                    if s in prior["opens"]:
+                        last=max(last,prior["date"])
                 if day and s in day["opens"]:
                     last=day["date"]
                 for opening in [*histories[s],t]:
@@ -126,18 +149,16 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
                             for tick in quote(k):
                                 rt.overdue_quote(k,tick,stamp(clock()))
                 if not local:
-                    closes={}
-                    for s in day["opens"]:
-                        found=[v for t,v in histories.get(s,{}).items() if str(date(t))==d]
-                        if not found:
-                            break
-                        o,h,l,c,spread=found[0]
-                        if o!=day["opens"][s]["open"]:
-                            raise ValueError("opening revision")
-                        closes[s]=dict(bid=c,ask=c+spread,low=l,high=h)
-                    if len(closes)!=len(day["opens"]):
+                    closes=confirmed(day)
+                    if len(closes)!=len(day["opens"]) and not upcoming:
                         return "awaiting successor"
-                    rt.completed(d,closes,stamp(clock()))
+                    advancing={s for syms in upcoming.values() for s in syms}
+                    if advancing.intersection(day["opens"])-closes.keys():
+                        return "missing predecessor"
+                    if deferred or len(closes)!=len(day["opens"]):
+                        rt.advance_local(day,closes,stamp(clock()))
+                    else:
+                        rt.completed(d,closes,stamp(clock()))
                     continue
             else:
                 if not upcoming:
@@ -148,6 +169,8 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
             # In particular, an older expired window cannot expire a later one.
             t=min(local.values())
             group=sorted(s for s in local if local[s]==t)
+            if any(s in prior["opens"] and s not in prior["closes"] for prior in deferred for s in group):
+                return "missing predecessor"
             more=len(group)<len(local)
             past=all(current[s]!=local[s] for s in group)
             blocked=[s for s in group if rows[s]["status"]!="READY"]

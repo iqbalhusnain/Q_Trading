@@ -626,15 +626,24 @@ class PortfolioAccount:
             raise
 
     def record_daily_valuation(self, *, date: str, marks: dict[str, dict[str, Any]], ts_utc: str | None = None,
-                               audit_inputs=None, valuation_purpose: str = "daily_mark", event_identity: str | None = None) -> dict[str, Any]:
+                               audit_inputs=None, boundary=None, valuation_purpose: str = "daily_mark", event_identity: str | None = None) -> dict[str, Any]:
         before = self._snapshot_state()
         try:
             with transaction(self.conn):
                 # Daily marks use positions and cash only. The isolated history writer
                 # already has the sleeves from its latest fill or explicit restore.
-                self.reload(include_sleeves=self.environment != "HISTORICAL_REPLAY")
-                unreal, gross, net, details = self.unrealized_usd(marks=marks, date=date, mode="mark")
-                equity = self.cash_usd + unreal
+                book = self
+                if boundary is None:
+                    self.reload(include_sleeves=self.environment != "HISTORICAL_REPLAY")
+                else:
+                    # Price the immutable pre-roll portfolio, without rolling back live cash.
+                    from copy import copy
+                    book = copy(self)
+                    book.positions = {s: Position(**p) for s,p in boundary["positions"].items()}
+                    book.cash_usd = boundary["cash"]
+                    book.realized_pnl_usd = boundary["realized"]
+                unreal, gross, net, details = book.unrealized_usd(marks=marks, date=date, mode="mark")
+                equity = book.cash_usd + unreal
                 peak = max(self.peak_equity_usd, equity)
                 dd = peak - equity
                 max_dd = max(self.max_drawdown_usd, dd)
@@ -650,8 +659,8 @@ class PortfolioAccount:
                 self.conn.execute(
                     """INSERT OR REPLACE INTO daily_equity(account_run_id,trading_date,cash_usd,equity_usd,realized_pnl_usd,unrealized_pnl_usd,payload_json,created_at_utc)
                        VALUES (?,?,?,?,?,?,?,?)""",
-                    (self.account_run_id, date, self.cash_usd, equity, self.realized_pnl_usd, unreal,
-                     json.dumps({"gross_exposure_usd": gross, "net_exposure_usd": net, "n_positions": len([p for p in self.positions.values() if p.quantity!=0]),
+                    (self.account_run_id, date, book.cash_usd, equity, book.realized_pnl_usd, unreal,
+                     json.dumps({"gross_exposure_usd": gross, "net_exposure_usd": net, "n_positions": len([p for p in book.positions.values() if p.quantity!=0]),
                                  "drawdown_usd": dd, "peak_equity_usd": self.peak_equity_usd, "max_drawdown_usd": self.max_drawdown_usd,
                                  "valuation_purpose": valuation_purpose, "event_identity": event_identity}, sort_keys=True),
                      ts_utc or utc_now()),
@@ -677,8 +686,8 @@ class PortfolioAccount:
                          fx.get("source_symbol"), fx.get("source_price"), fx.get("source_date"), marks[d["symbol"]].get("instrument_obs_ts"),
                          ts_utc or utc_now(), valuation_purpose),
                     )
-            return {"date": date, "cash_usd": self.cash_usd, "unrealized_usd": unreal, "equity_usd": equity,
-                    "gross_exposure_usd": gross, "net_exposure_usd": net, "n_positions": len([p for p in self.positions.values() if p.quantity!=0])}
+            return {"date": date, "cash_usd": book.cash_usd, "unrealized_usd": unreal, "equity_usd": equity,
+                    "gross_exposure_usd": gross, "net_exposure_usd": net, "n_positions": len([p for p in book.positions.values() if p.quantity!=0])}
         except Exception:
             self._restore_snapshot(before)
             try:

@@ -115,7 +115,7 @@ class Runtime:
             self.coord = JournalCoordinator(self.acct,sorted(seed))
             self.market = LastMarket()
             warm(self.coord,seed,self.market)
-            self.index = self.coord.restore_history(self.market)
+            self.index = self.coord.restore_history(self.market,self.deferred())+len(self.deferred())
             self.event("restart",dict(sessions=self.index))
         except Exception:
             self.acct.close()
@@ -164,13 +164,76 @@ class Runtime:
         finally:
             self.acct.close()
 
+    def deferred(self):
+        return [json.loads(row[0]) for row in self.c.execute(
+            "SELECT raw FROM runtime_open WHERE id>1 ORDER BY id")]
+
+    def origin(self,date,symbol):
+        row=self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",(date,)).fetchone()
+        day=json.loads(row[0]) if row else next((d for d in self.deferred() if d["date"]==date),{})
+        when=day.get("local_confirmed",{}).get(symbol)
+        return dict(day,confirmed=when,signal_observed=when) if when else day
+
+    def advance_local(self,day,closes,when):
+        """Freeze once before later fills. Publish valuations in calendar order."""
+        self.check()
+        self.reconcile()
+        d=day["date"]
+        if instant(when)<=max(instant(day["close_ts"]),instant((day.get("followups") or [day])[-1]["execution"])):
+            raise ValueError("unconfirmed close")
+        self._failed=True
+        with transaction(self.c):
+            if "boundary" not in day:
+                self.acct.reload()
+                day.update(boundary=dict(cash=self.acct.cash_usd,realized=self.acct.realized_pnl_usd,
+                    positions={s:vars(p).copy() for s,p in self.acct.positions.items()}),
+                    closes={},deltas={},local_confirmed={})
+                self.c.execute("DELETE FROM runtime_open WHERE id=1")
+                self.index+=1
+            for s,q in closes.items():
+                if s in day["closes"] or not 0<q["low"]<=q["bid"]<=q["high"] or not q["bid"]<=q["ask"]:
+                    raise ValueError("invalid local close")
+                spread=q["ask"]-q["bid"]
+                day["opens"][s].update(spread=spread,raw_spread=spread)
+                day["local_confirmed"][s]=when
+            if closes:
+                part=dict(opens=day["opens"],closes=closes)
+                self.coord.complete(d,part)
+                day["deltas"].update(part["deltas"])
+                day["closes"].update(closes)
+                self.market.update(d,closes)
+            self.c.execute("INSERT OR REPLACE INTO runtime_open VALUES (?,?,?)",(day["bar"]+2,*encode(day)))
+            published=False
+            for old in self.deferred():
+                if old["opens"].keys()!=old["closes"].keys():
+                    break
+                market=LastMarket()
+                seed=json.loads(self.c.execute("SELECT raw FROM runtime_seed").fetchone()[0])
+                for s,bars in seed["history"].items():
+                    date,_,price,spread=bars[-1]
+                    market.update(date,{s:dict(bid=price,ask=price+spread)})
+                for date,raw in self.c.execute("SELECT trading_date,inputs_json FROM session_inputs ORDER BY bar"):
+                    market.update(date,json.loads(raw)["closes"])
+                market.update(old["date"],old["closes"])
+                old.update(confirmed=when,signal_observed=when)
+                self.acct.record_daily_valuation(date=old["date"],ts_utc=old["close_ts"],
+                    marks=dict(market.last,_market=market.market),audit_inputs=old,boundary=old["boundary"])
+                self.c.execute("DELETE FROM runtime_open WHERE id=?",(old["bar"]+2,))
+                published=True
+            refresh_writer_lock(self.c,account_run_id=self.run,owner=self.acct.owner)
+            seal(self.c)
+        self._failed=False
+        self.reconcile()
+        if published and self.backup_root:
+            self.event("backup",backup(self.path,self.backup_root,self.run).name)
+
     def opening(self, date, references, ticks, *, scheduled, decision, execution,
                 offline=False, invalid_fx=(), local_openings=None):
         paused = self.check()
         last_connection=self.c.execute("SELECT kind FROM runtime_events WHERE kind IN "
                                        "('disconnected','open') ORDER BY id DESC LIMIT 1").fetchone()
         offline=offline or bool(last_connection and last_connection[0]=="disconnected")
-        prior = self.c.execute("SELECT raw FROM runtime_open").fetchone()
+        prior = self.c.execute("SELECT raw FROM runtime_open WHERE id=1").fetchone()
         session=json.loads(prior[0]) if prior else None
         if session:
             if session["date"]!=date:
@@ -260,9 +323,7 @@ class Runtime:
             for a in accepted:
                 q=opens[a.symbol]
                 ref=q["open"]
-                origin=self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",
-                                      (coord.instruments[a.symbol].dates[-1],)).fetchone()
-                last=json.loads(origin[0]) if origin else {}
+                last=self.origin(coord.instruments[a.symbol].dates[-1],a.symbol)
                 confirm=last.get("confirmed",scheduled)
                 signal=last.get("signal_observed",confirm)
                 if not instant(confirm)<=instant(signal)<=td:
@@ -272,8 +333,7 @@ class Runtime:
                 due_index=expired_flip(st) or st.scheduled_exit_bar
                 if a.is_exit and due_index is not None and a.bar>due_index:
                     due_date=coord.instruments[a.symbol].dates[due_index]
-                    original=json.loads(self.c.execute(
-                        "SELECT inputs_json FROM session_inputs WHERE trading_date=?",(due_date,)).fetchone()[0])
+                    original=self.origin(due_date,a.symbol)
                     original_due=original["opens"][a.symbol].get("scheduled",original["scheduled"])
                     ref=original["opens"][a.symbol]["open"]
                 timings.append(dict(symbol=a.symbol,action=a.action,signal_observed=signal,
@@ -316,7 +376,7 @@ class Runtime:
 
     def completed(self,date,closes,confirmed,signal_observed=None):
         self.check()
-        row=self.c.execute("SELECT raw FROM runtime_open").fetchone()
+        row=self.c.execute("SELECT raw FROM runtime_open WHERE id=1").fetchone()
         if not row:
             if self.c.execute("SELECT 1 FROM session_inputs WHERE trading_date=?",(date,)).fetchone():
                 return "duplicate"
@@ -340,7 +400,7 @@ class Runtime:
             self.market.update(date,closes)
             self.coord.record_daily_valuation(date=date,ts_utc=day["close_ts"],
                 marks=dict(self.market.last,_market=self.market.market),audit_inputs=day)
-            self.c.execute("DELETE FROM runtime_open")
+            self.c.execute("DELETE FROM runtime_open WHERE id=1")
             refresh_writer_lock(self.c,account_run_id=self.run,owner=self.acct.owner)
             seal(self.c)
         self._failed = False
@@ -386,15 +446,13 @@ class Runtime:
             required={s for s,p in self.acct.positions.items() if p.quantity}
             rates,sources,marks=self.market.decision(day["date"],required)
             batch=coord.session_inputs(opens={symbol:q},market_marks=marks,fx_sources=sources)
-            prior=json.loads(self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",
-                             (coord.instruments[symbol].dates[-1],)).fetchone()[0])
+            prior=self.origin(coord.instruments[symbol].dates[-1],symbol)
             ref=q["open"]
             scheduled=q.get("scheduled",origin["scheduled"])
             state=coord.instruments[symbol].st
             due=expired_flip(state) or state.scheduled_exit_bar
             if q["bar"]>due:
-                old=json.loads(self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",
-                              (coord.instruments[symbol].dates[due],)).fetchone()[0])
+                old=self.origin(coord.instruments[symbol].dates[due],symbol)
                 ref=old["opens"][symbol]["open"]
                 scheduled=old["opens"][symbol].get("scheduled",old["scheduled"])
             diff=action.price-ref

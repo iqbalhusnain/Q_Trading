@@ -66,7 +66,7 @@ class Tape:
         self.t=ts+delay
         if k in self.rows:
             prev=self.rows[k]["opening_ts"]
-            b=self.bar(k,i-1)
+            b=self.bar(k,self.current[k])
             with closing(open_cache(self.root/"feed.sqlite")) as db, db:
                 db.execute("INSERT INTO completed_d1 VALUES(?,?,?,?)",
                            (k+"|"+k,prev,json.dumps(list(b.values())),self.t))
@@ -102,8 +102,9 @@ def tape(tmp_path,monkeypatch):
 
 def test_later_open(tape):
     tape.advance("EURUSD",601)
-    # A missing metal successor must prevent premature valuation.
-    assert tape.poll()=="awaiting successor"
+    # Previously asserted "awaiting successor". The missing metal close
+    # delays daily valuation but must not block EURUSD's opening.
+    assert tape.poll()=="opened"
     assert not tape.result()["daily_valuations"]
 
 
@@ -129,8 +130,9 @@ def confirm(a,i):
     return a.rt.completed(DATES[i],closes,DATES[i+1]+"T00:00:01Z")
 
 
-def open_fx(a):
-    confirm(a,600)
+def open_fx(a,manual=True):
+    if manual:
+        confirm(a,600)
     a.advance("EURUSD",601)
     assert a.poll()=="opened"
     assert set(a.pending()["opens"])=={"EURUSD"}
@@ -154,7 +156,7 @@ def test_fx_before_metal(tape,restart):
     assert a.poll()=="awaiting successor"
     assert a.result()["fills"]==2
     a.advance("EURUSD",602)
-    assert a.poll()=="awaiting successor"
+    assert a.poll()=="opened"
     assert a.result()["daily_valuations"]==1
     a.advance("XAUUSD",602,1)
     assert a.poll()=="opened"
@@ -162,10 +164,11 @@ def test_fx_before_metal(tape,restart):
     assert a.result()["max_error_usd"]<=1e-6
 
 
-def test_three_batches(tmp_path,monkeypatch):
+@pytest.mark.parametrize("manual",[False,True])
+def test_three_batches(tmp_path,monkeypatch,manual):
     a=Tape(tmp_path,monkeypatch,{"EURUSD":("EURUSD",0),"USDJPY":("USDJPY",0),"XAUUSD":("EURUSD",0)})
     try:
-        open_fx(a)
+        open_fx(a,manual)
         for hour,k in enumerate(["USDJPY","XAUUSD"],1):
             a.advance(k,601,hour)
             assert a.poll()=="opened"
@@ -178,9 +181,10 @@ def test_three_batches(tmp_path,monkeypatch):
 
 
 @pytest.mark.parametrize("delay,expected",[(90,2),(301,1)])
-def test_blocked_and_expired(tape,delay,expected):
+@pytest.mark.parametrize("manual",[False,True])
+def test_blocked_and_expired(tape,delay,expected,manual):
     a=tape
-    open_fx(a)
+    open_fx(a,manual)
     a.advance("XAUUSD",601,1,status="MISSING_FX")
     assert a.poll()=="awaiting validation"
     a.restart()
@@ -195,11 +199,12 @@ def test_blocked_and_expired(tape,delay,expected):
 
 
 @pytest.mark.parametrize("ratio",[14.4,15])
-def test_cap_across_batches(tape,ratio):
+@pytest.mark.parametrize("manual",[False,True])
+def test_cap_across_batches(tape,ratio,manual):
     a=tape
     p=a.bar("EURUSD",600)
     a.factor["EURUSD"]=(p["close"]+p["spread"])/(ratio*a.bar("EURUSD",601)["open"])
-    open_fx(a)
+    open_fx(a,manual)
     a.advance("XAUUSD",601,1)
     assert a.poll()=="opened"
     result=a.result()
@@ -220,14 +225,16 @@ def test_cap_across_batches(tape,ratio):
 
 
 @pytest.mark.parametrize("late",[False,True])
-def test_exit_then_flip(tmp_path,monkeypatch,late):
+@pytest.mark.parametrize("manual",[False,True])
+def test_exit_then_flip(tmp_path,monkeypatch,late,manual):
     a=Tape(tmp_path,monkeypatch,{"EURUSD":("EURUSD",0),"XAUUSD":("XAUUSD",13)})
     try:
         for i in range(601,621):
             for k in a.tracks:
                 a.advance(k,i)
             assert a.poll()=="opened"
-        confirm(a,620)
+        if manual:
+            confirm(a,620)
         a.advance("EURUSD",621,status="STALE_QUOTE" if late else "READY",delay=310 if late else 3)
         assert a.poll()=="opened"
         a.restart()
@@ -298,11 +305,12 @@ def test_tampered_second_batch(tape):
     with pytest.raises(Exception,match="nonchronological execution"):
         tape.result()
 
-def test_kill_after_metal_commit_before_ack(tape):
+@pytest.mark.parametrize("manual",[False,True])
+def test_kill_after_metal_commit_before_ack(tape,manual):
     """Terminate a separate account writer after SQLite commit, before queue ack."""
     import subprocess
     a=tape
-    open_fx(a)
+    open_fx(a,manual)
     a.advance("XAUUSD",601,1)
     report=a.monitor.poll()
     a.rt.close()
@@ -359,3 +367,100 @@ deliver(root,rt,data["report"],Broker(),clock=clock)
     assert receipts()==original
     assert confirm(a,601)["financial"]["max_error_usd"]<=1e-6
     assert a.result()["daily_valuations"]==2
+
+@pytest.mark.parametrize("restart",[False,True])
+def test_consecutive(tape,restart):
+    a=tape
+    a.advance("EURUSD",601)
+    first=a.poll(),a.result()["fills"],a.result()["daily_valuations"]
+    if restart:
+        a.restart()
+    a.advance("XAUUSD",601,1)
+    second=a.poll(),a.result()["fills"],a.result()["daily_valuations"]
+    assert not a.pending()["misses"]
+    assert [r[0] for r in a.rt.c.execute("SELECT symbol FROM fills ORDER BY id")]==["EURUSD","XAUUSD"]
+    assert a.result()["max_error_usd"]<=1e-6
+    assert first==("opened",1,0)
+    assert second==("opened",2,1)
+
+
+def test_holiday_multiple_deferred(tape):
+    a=tape
+    for i in range(601,605):
+        a.advance("EURUSD",i)
+        assert a.poll()=="opened"
+        assert a.poll()=="awaiting successor"
+        a.restart()
+        assert a.result()["daily_valuations"]==0
+        assert len(a.rt.coord.instruments["XAUUSD"].dates)==600
+    # Delayed metal successor confirms its own bar 600, with no intervening bars.
+    a.advance("XAUUSD",604,1)
+    assert a.poll()=="opened"
+    assert a.result()["daily_valuations"]==4
+    assert len(a.rt.coord.instruments["XAUUSD"].dates)==601
+    assert a.result()["max_error_usd"]<=1e-6
+
+
+def test_multiple_position_boundaries(tape):
+    a=tape
+    for i in range(601,605):
+        a.advance("EURUSD",i)
+        assert a.poll()=="opened"
+        assert a.result()["daily_valuations"]==i-601
+        if i>601:
+            assert a.result()["open_positions"]==2
+            assert a.pending()["decision_marks"]["XAUUSD"]["instrument_obs_ts"][:10]==DATES[i-2]
+        a.restart()
+        a.advance("XAUUSD",i,1)
+        assert a.poll()=="opened"
+        assert a.result()["daily_valuations"]==i-600
+        assert a.result()["max_error_usd"]<=1e-6
+
+
+def test_missing_local_predecessor(tape):
+    a=tape
+    a.advance("EURUSD",601)
+    with closing(open_cache(a.root/"feed.sqlite")) as db, db:
+        db.execute("DELETE FROM completed_d1")
+    assert a.poll()=="missing predecessor"
+    assert a.result()["fills"]==a.result()["daily_valuations"]==0
+
+
+@pytest.mark.parametrize("source",[False,True])
+def test_cross_currency_rollover(tmp_path,monkeypatch,source):
+    tracks={"EURJPY":("EURUSD",0),"XAUUSD":("EURUSD",0)}
+    if source:
+        tracks["USDJPY"]=("USDJPY",0)
+    a=Tape(tmp_path,monkeypatch,tracks)
+    try:
+        a.advance("EURJPY",601)
+        if not source:
+            with pytest.raises(ValueError,match="No FX conversion for EURJPY"):
+                a.poll()
+            a.restart()
+            assert a.result()["fills"]==0
+            return
+        assert a.poll()=="opened"
+        # The later USDJPY close must not leak into EURJPY sizing, even
+        # when the verifier subsequently has both candles in its journal.
+        fx=a.pending()["fx_sources"]["EURJPY"]
+        assert fx["source_date"]==DATES[599]
+        assert fx["source_price"]==a.bar("USDJPY",599)["close"]
+        a.restart()
+        a.advance("USDJPY",601,1)
+        a.advance("XAUUSD",601,1)
+        assert a.poll()=="opened"
+        assert a.result()["fills"]==3
+        assert a.result()["max_error_usd"]<=1e-6
+    finally:
+        a.rt.close()
+
+
+def test_corrupt_deferred_boundary(tape):
+    from qtrading.paper.runtime.engine import encode
+    open_fx(tape,False)
+    day,=tape.rt.deferred()
+    day["boundary"]["cash"]+=50
+    tape.rt.c.execute("UPDATE runtime_open SET raw=?,checksum=? WHERE id>1",encode(day))
+    with pytest.raises(ValueError,match="boundary cash"):
+        tape.result()

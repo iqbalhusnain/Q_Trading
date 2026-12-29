@@ -335,3 +335,9 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 ## 3F.1 release - 29 December 2026
 - Full pytest passed 494 tests, two warnings, 880.90 seconds. Final overlapping targeted run passed 104, with 16 staggered cases. Engineering PASS. Operational BLOCKED. Prospective INACTIVE. See results/paper_trading_3f1 and FINAL_PAPER_TRADING_READINESS.md.
 - Leave the existing installed console under operator control. Gracefully restart to load the release. Require administrator clock recovery, a later completed CADJPY observation and reviewed approval, then three fresh 28/28 polls and explicit authorization. Never infer authorization from successful tests.
+
+## 3F.2 consecutive sessions — 29 December 2026
+- Reproduced the missed EURUSD entry on 9bf0fe9 with and without restart. Both prior assertions that blocked a confirmed local opening now require opening while retaining the daily valuation hold.
+- Persisted unvalued date boundaries, local confirmations and strategy deltas separately from later opening batches. The independent verifier uses the latest close available at each decision and checks boundary balances before applying later fills.
+- 32 focused tests passed. Four consecutive synthetic sessions with and without restarts matched across all eight polls, zero discrepancy. Independent historical ledger check returned 439 parents, 1204 fills, 15912 daily rows and zero daily error. Full regression and release checks in progress.
+- Connected polls 20/28, 26/28, 22/28. NoSync, disabled and stopped, median +3.353394 seconds. CADJPY still awaits a later completed session. Keep observation inactive.
