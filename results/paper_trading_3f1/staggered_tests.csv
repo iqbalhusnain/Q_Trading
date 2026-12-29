@@ -1,0 +1,17 @@
+module,case,seconds,status
+tests.test_staggered_runtime,test_later_open,0.989,PASS
+tests.test_staggered_runtime,test_two_batches,1.044,PASS
+tests.test_staggered_runtime,test_fx_before_metal[False],3.268,PASS
+tests.test_staggered_runtime,test_fx_before_metal[True],2.619,PASS
+tests.test_staggered_runtime,test_three_batches,3.257,PASS
+tests.test_staggered_runtime,test_blocked_and_expired[90-2],1.731,PASS
+tests.test_staggered_runtime,test_blocked_and_expired[301-1],1.906,PASS
+tests.test_staggered_runtime,test_cap_across_batches[14.4],1.350,PASS
+tests.test_staggered_runtime,test_cap_across_batches[15],1.370,PASS
+tests.test_staggered_runtime,test_exit_then_flip[False],8.708,PASS
+tests.test_staggered_runtime,test_exit_then_flip[True],7.451,PASS
+tests.test_staggered_runtime,test_expired_earlier_instrument_does_not_expire_later_one,1.581,PASS
+tests.test_staggered_runtime,test_duplicate_commit_before_ack,3.440,PASS
+tests.test_staggered_runtime,test_simultaneous_snapshot_then_metal,2.699,PASS
+tests.test_staggered_runtime,test_tampered_second_batch,1.466,PASS
+tests.test_staggered_runtime,test_kill_after_metal_commit_before_ack,6.783,PASS

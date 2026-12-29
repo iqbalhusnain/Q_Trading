@@ -1,0 +1,3 @@
+stage,case,status,diagnostic
+baseline,test_two_batches,FAIL,AssertionError: assert 'awaiting successor' == 'opened'
+repaired,test_two_batches,PASS,Both local opening receipts present before daily valuation

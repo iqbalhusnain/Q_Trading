@@ -89,3 +89,12 @@ and an unused port 8765. Never run it on the prospective file. The 3F
 evidence script is release-specific. Review actual results and clock and
 terminal checks before creating a new release manifest. Never hand-edit
 a build digest to force eligibility.
+
+## 3F.1 handoff
+Keep separate local opening batches on the same unvalued account date.
+Use tests/test_staggered_runtime.py alongside the runtime and application
+tests. Run browser acceptance with PAPER_LAB_PORT=18765 on a free port
+when the installed console is in use. Preserve 3F evidence. The release
+fingerprint now uses results/paper_trading_3f1/acceptance_summary.json.
+Check FINAL_PAPER_TRADING_READINESS.md before any further operations.
+Do not clear revision or clock holds by editing the release record.

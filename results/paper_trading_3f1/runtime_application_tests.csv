@@ -1,0 +1,105 @@
+module,case,seconds,status
+tests.test_staggered_runtime,test_later_open,0.989,PASS
+tests.test_staggered_runtime,test_two_batches,1.044,PASS
+tests.test_staggered_runtime,test_fx_before_metal[False],3.268,PASS
+tests.test_staggered_runtime,test_fx_before_metal[True],2.619,PASS
+tests.test_staggered_runtime,test_three_batches,3.257,PASS
+tests.test_staggered_runtime,test_blocked_and_expired[90-2],1.731,PASS
+tests.test_staggered_runtime,test_blocked_and_expired[301-1],1.906,PASS
+tests.test_staggered_runtime,test_cap_across_batches[14.4],1.350,PASS
+tests.test_staggered_runtime,test_cap_across_batches[15],1.370,PASS
+tests.test_staggered_runtime,test_exit_then_flip[False],8.708,PASS
+tests.test_staggered_runtime,test_exit_then_flip[True],7.451,PASS
+tests.test_staggered_runtime,test_expired_earlier_instrument_does_not_expire_later_one,1.581,PASS
+tests.test_staggered_runtime,test_duplicate_commit_before_ack,3.440,PASS
+tests.test_staggered_runtime,test_simultaneous_snapshot_then_metal,2.699,PASS
+tests.test_staggered_runtime,test_tampered_second_batch,1.466,PASS
+tests.test_staggered_runtime,test_kill_after_metal_commit_before_ack,6.783,PASS
+tests.test_application,test_recover[MISSING_FX],0.119,PASS
+tests.test_application,test_recover[STALE_QUOTE],0.125,PASS
+tests.test_application,test_recover[REVISED_BAR],0.129,PASS
+tests.test_application,test_bridge,4.556,PASS
+tests.test_application,test_gate,0.001,PASS
+tests.test_application,test_isolated_activation,13.447,PASS
+tests.test_application,test_cross_utc,1.730,PASS
+tests.test_application,test_offline_catchup,2.233,PASS
+tests.test_application,test_staggered_schedules,3.078,PASS
+tests.test_application,test_monitor_nonfinite_and_expired,0.096,PASS
+tests.test_application,test_changed_history_blocks_init,0.023,PASS
+tests.test_paper_runtime,test_locked_and_inactive,0.031,PASS
+tests.test_paper_runtime,test_initialization,7.909,PASS
+tests.test_paper_runtime,test_quote_latency_and_duplicate,3.051,PASS
+tests.test_paper_runtime,test_missed_entry[shutdown],0.874,PASS
+tests.test_paper_runtime,test_missed_entry[paused],0.800,PASS
+tests.test_paper_runtime,test_missed_entry[invalid_fx],0.942,PASS
+tests.test_paper_runtime,test_missed_entry[future],1.022,PASS
+tests.test_paper_runtime,test_missed_entry[missing],0.894,PASS
+tests.test_paper_runtime,test_recovery_backup,1.213,PASS
+tests.test_paper_runtime,test_disconnect_weekend_shutdown,0.905,PASS
+tests.test_paper_runtime,test_emergency,1.557,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE daily_equity SET equity_usd=0],0.903,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE strategy_states SET state_json='{}'],0.808,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE runtime_seed SET checksum='bad'],0.986,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE positions SET quantity=10],0.948,PASS
+tests.test_paper_runtime,test_corruption_suspends[UPDATE fills SET execution_ts_utc='2000-01-01'],1.584,PASS
+tests.test_paper_runtime,test_timing_tamper,1.228,PASS
+tests.test_paper_runtime,test_end_to_end,65.380,PASS
+tests.test_paper_runtime,test_persisted_outage_before_open,1.510,PASS
+tests.test_paper_runtime,test_no_broker_capability,1.131,PASS
+tests.test_paper_runtime,test_disputed_fx_rejected,0.001,PASS
+tests.test_paper_runtime,test_no_predecision_fill,1.014,PASS
+tests.test_paper_runtime,test_same_session_exit_on_reconnection,6.992,PASS
+tests.test_paper_runtime,test_unavailable_flip_quote_only_reduces_risk,9.539,PASS
+tests.test_paper_runtime,test_unexpected_process_death_after_execution,5.105,PASS
+tests.test_paper_runtime,test_empty_monitor_disconnect_is_read_only,0.036,PASS
+tests.test_paper_history,test_union_inception_and_holidays,0.025,PASS
+tests.test_paper_history,test_causal_imputation_and_future_mutation,0.038,PASS
+tests.test_paper_history,test_missing_and_previous_available_fx,0.001,PASS
+tests.test_paper_history,test_duplicate_date_rejected,0.016,PASS
+tests.test_paper_history,test_local_holding_and_shared_order,9.669,PASS
+tests.test_paper_history,test_metal_and_independent_replay,0.511,PASS
+tests.test_paper_history,test_historical_corruption[sql0-dates mismatch],0.259,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE fills SET bar=bar+1 WHERE id=1-fills],0.230,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE position_marks SET instrument_obs_ts=ts_utc WHERE instrument_obs_ts<ts_utc-instrument_obs_ts],0.220,PASS
+tests.test_paper_history,test_historical_corruption[DELETE FROM daily_equity WHERE rowid=1-daily_equity],0.076,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE session_inputs SET inputs_json='{}' WHERE bar=610-checksum],0.224,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE fills SET multiplier=1 WHERE symbol='XAUUSD'-multiplier],0.217,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE fills SET fx_source_ts='2099-01-01' WHERE symbol='USDJPY'-fx_source_ts],0.212,PASS
+tests.test_paper_state_recovery,test_restart_before_entry,3.746,PASS
+tests.test_paper_state_recovery,test_restart_after_exit_before_next_entry,4.433,PASS
+tests.test_paper_state_recovery,test_state_is_json_serializable,3.160,PASS
+tests.test_paper_recovery,test_corrupt[table],2.814,PASS
+tests.test_paper_recovery,test_corrupt[column],0.110,PASS
+tests.test_paper_recovery,test_corrupt[schema],0.101,PASS
+tests.test_paper_recovery,test_corrupt[foreign_key],0.108,PASS
+tests.test_paper_recovery,test_corrupt[identity],0.103,PASS
+tests.test_paper_recovery,test_corrupt[capital],0.104,PASS
+tests.test_paper_recovery,test_corrupt[strategy],0.110,PASS
+tests.test_paper_recovery,test_corrupt[missing_input],0.125,PASS
+tests.test_paper_recovery,test_corrupt[checksum],0.130,PASS
+tests.test_paper_recovery,test_corrupt[financial],0.228,PASS
+tests.test_paper_recovery,test_corrupt[state],0.263,PASS
+tests.test_paper_recovery,test_corrupt[marker],0.282,PASS
+tests.test_paper_recovery,test_corrupt[order],0.286,PASS
+tests.test_paper_recovery,test_corrupt[seal],0.346,PASS
+tests.test_paper_recovery,test_corrupt[header],0.124,PASS
+tests.test_paper_recovery,test_corrupt[truncate],0.109,PASS
+tests.test_paper_recovery,test_corrupt[page],0.110,PASS
+tests.test_paper_recovery,test_corrupt[wal],0.071,PASS
+tests.test_paper_recovery,test_resume_missing,0.035,PASS
+tests.test_paper_recovery,test_changed_input,0.245,PASS
+tests.test_paper_recovery,test_backup_empty,0.339,PASS
+tests.test_paper_recovery,test_backup_reject[corrupted],0.461,PASS
+tests.test_paper_recovery,test_backup_reject[incomplete],0.417,PASS
+tests.test_paper_recovery,test_backup_reject[incompatible],0.468,PASS
+tests.test_paper_recovery,test_backup_reject[overwrite],0.424,PASS
+tests.test_paper_recovery,test_backup_pending,7.287,PASS
+tests.test_paper_recovery,test_backup_partial,10.659,PASS
+tests.test_paper_recovery,test_backup_retention,1.248,PASS
+tests.test_paper_recovery,test_backup_active,5.577,PASS
+tests.test_paper_recovery,test_writer_process,5.683,PASS
+tests.test_paper_recovery,test_writer_renewal,0.310,PASS
+tests.test_paper_recovery,test_writer_lost,0.303,PASS
+tests.test_paper_recovery,test_missing_momentum_sleeve,0.837,PASS
+tests.test_paper_recovery,test_partial_quarantine[missing],10.399,PASS
+tests.test_paper_recovery,test_partial_quarantine[allocation],10.922,PASS

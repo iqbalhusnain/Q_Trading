@@ -51,7 +51,7 @@ def build_digest():
 
 def qualified():
     try:
-        result=json.loads((ROOT/"results/paper_trading_3f/acceptance_summary.json").read_text())
+        result=json.loads((ROOT/"results/paper_trading_3f1/acceptance_summary.json").read_text())
         return (result["engineering"]=="PASS" and result["build"]==build_digest()
                 and result["tests"]==result["passed"]>0 and result["browser_failed"]==0)
     except (KeyError,ValueError,OSError):
@@ -348,11 +348,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global URL
     parser=argparse.ArgumentParser()
     parser.add_argument("--lab",type=Path)
+    parser.add_argument("--lab-port", type=int)
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--command",choices=["shutdown","backup","check"])
     args=parser.parse_args()
+    if args.lab_port is not None:
+        if not args.lab or args.command or not 1024<=args.lab_port<=65535:
+            parser.error("port selection requires a local synthetic exercise")
+        URL=f"http://127.0.0.1:{args.lab_port}"
     if args.command:
         state=json.load(urllib.request.urlopen(URL+"/state",timeout=15))
         if args.command=="check":
@@ -366,7 +372,7 @@ def main():
     root.mkdir(parents=True,exist_ok=True)
     logging.basicConfig(handlers=[RotatingFileHandler(root/"console.log",maxBytes=2000000,backupCount=4)],
                         level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
-    with writer(root/"console"), ThreadingHTTPServer(("127.0.0.1",8765),Handler) as server:
+    with writer(root/"console"), ThreadingHTTPServer(("127.0.0.1",args.lab_port or 8765),Handler) as server:
         if not args.lab and not (root/"feed.sqlite").exists():
             source=HOME.parent/"3e-approved.sqlite"
             if source.exists():

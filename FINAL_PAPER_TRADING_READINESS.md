@@ -1,4 +1,90 @@
-# Strategy C | 3F release assessment
+# Strategy C | 3F.1 readiness review
+
+The 3F.1 review supersedes the 3F counts below. **Operational status
+remains BLOCKED. Prospective observation is INACTIVE.** The three connected
+monitor polls at 16:17, 16:19 and 16:21 UTC on 29 December 2026 returned
+22, 24 and 19 ready. Only 12 symbols stayed ready throughout. All 84
+instrument checks passed contract, history warm-up, session and FX checks.
+The last poll rejected future ticks for AUDNZD, EURGBP, EURJPY, GBPNZD,
+NZDCAD, NZDJPY, USDCAD and XAUUSD. The zero-future acceptance rule and
+existing bounded wait remain unchanged. See the
+[28-symbol table](results/paper_trading_3f1/instrument_status.csv) and
+[observations](results/paper_trading_3f1/readiness_observations.csv).
+
+Two fresh CADJPY downloads reproduced the exact pending digest and the
+recorded December 28 revision. The original and prior candidates were
+preserved. The latest z-score changed by +0.17841625, efficiency by
++0.00525942 and volatility by +0.0000206253. No regime or eligible crossing
+changed. The number of subsequent completed sessions was zero. Preserve
+the hold until a successor confirms a later completed candle, then repeat
+the comparison and use the digest-bound approval workflow only if all
+conditions still hold. See [CADJPY verification](results/paper_trading_3f1/cad_verification.json).
+
+### Windows administrator action
+
+The non-domain PC has Windows Time disabled and stopped, Type NoSync,
+NtpClient enabled, and retained peer time.windows.com,0x9. The session
+was not elevated. No time setting was changed. Median reference minus
+host offset was +3.3439421 seconds initially and +3.3501804 seconds at
+recheck. There is no post-repair measurement. Use an administrator
+PowerShell on this PC, subject to its local time policy, to re-enable
+manual synchronization to that same peer. These commands do not register
+the paper application for startup.
+
+```powershell
+Set-Service -Name W32Time -StartupType Manual
+Start-Service -Name W32Time
+w32tm /config /manualpeerlist:"time.windows.com,0x9" /syncfromflags:manual /update
+Restart-Service -Name W32Time
+w32tm /resync /rediscover
+w32tm /query /status
+w32tm /stripchart /computer:time.windows.com /samples:3 /dataonly
+```
+
+If the service reports no source or the measurements fail, keep the gate
+closed. Manual startup may require starting the time service after reboot.
+Require three fresh fully ready polls, the clock gate, approved history
+and explicit operator authorization. Do not activate as part of repairs.
+
+### Execution repair
+
+The baseline returned awaiting successor for a valid second opening on
+the same day. The repaired bridge journals that batch separately and
+defers daily completion. Three synthetic batches at 00, 01 and 02 UTC
+preserved identical fill digests on restart, posted only one valuation for
+the day and reconciled with zero discrepancy. The prior seed day was
+already confirmed in this exercise. A separate process was killed after
+the second financial commit before acknowledgment. Redelivery retained
+both fill identities. See [before and after](results/paper_trading_3f1/before_after.csv),
+[reconciliation](results/paper_trading_3f1/opening_reconciliation.csv) and
+[release checks](results/paper_trading_3f1/acceptance_summary.json).
+
+Read-only checks used the already-running installed console. Its writer
+lock correctly refused a second launch. The repaired financial bridge ran
+on disposable simulated accounts only. The operator must restart the
+console to load the updated code. Browser regression used a separate
+loopback port and synthetic SQLite data. No broker submission path was added.
+
+### 3F.1 validation
+
+Engineering PASS. Full pytest passed 494 tests with two dependency warnings
+in 880.90 seconds. The overlapping final focused run passed 104 tests,
+including all 16 staggered cases. Two cases were added after collection
+of the full suite, covering forced termination of the later writer and
+priority of a recovered liquidation over a metal flip. All 294 accounting
+corruption cases were detected. The synthetic browser regression passed
+52 checks. See [focused results](results/paper_trading_3f1/runtime_application_tests.csv).
+
+The independent verifier reconstructed the retained 3C.4 database without
+rerunning strategy research. It matched 439 completed parents, 163 flips,
+1204 fills, 15912 valuations, 8871 position marks, no open positions and
+USD 112109.61805902966 ending equity. Maximum daily equity error was zero.
+Maximum component error was USD 1.4551915228366852e-11. The 70-session
+synthetic account also passed with zero discrepancy.
+[Historical results](results/paper_trading_3f1/history_verification.json)
+and [synthetic results](results/paper_trading_3f1/synthetic_verification.json).
+
+## Archived 3F evidence
 
 29 December 2026. Engineering acceptance passed for the tested Windows
 build, synthetic financial path and read-only terminal. Operational status

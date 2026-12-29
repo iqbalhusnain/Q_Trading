@@ -33,8 +33,9 @@ account identifier or password.
   reads the committed opening. No second opening is inserted.
 * The financial consumer uses StrategyCInstrument, JournalCoordinator
   (the persistent PortfolioCoordinator), PortfolioAccount and the independent
-  verifier. A shared batch preserves the local scheduled times and waits
-  for the latest participating open. The D1 opening bid is a reference.
+  verifier. Each distinct opening instant gets a separate batch. Orders with the
+  same scheduled instant share one post-exit snapshot. The next batch
+  sees the preceding committed holdings, cash and remaining capacity. The D1 opening bid is a reference.
   A separate read obtains eligible bid/ask quotes after the decision.
   The financial date is the opening's UTC date. The canonical daily mark
   label remains 23:59:59 UTC. Confirmation, observation and execution have
@@ -46,7 +47,8 @@ account identifier or password.
   no synthetic holiday candle. Closed missed sessions can restore history
   without entry quotes. A known outage blocks new entries. A fresh
   eligible quote can close an overdue position. An elapsed opening window
-  of 300 seconds also suppresses new risk. Do not restart to chase a fill.
+  of 300 seconds also suppresses new risk for that opening instant.
+  It does not expire other instruments' later opening windows. Do not restart to chase a fill.
 * The polling loop waits 60 seconds after the preceding synchronization.
   Actual intervals include terminal latency, history inspection, causal
   waits and verification. The first observable quote is the first valid
@@ -54,6 +56,35 @@ account identifier or password.
 * health.json is an atomic report. controls.json retains operator holds.
   console.log rotates locally. Logs, databases, restored copies and backups
   must stay outside Git.
+
+## Staggered openings and restart (3F.1)
+
+The first eligible group creates runtime_open. The first open time alone
+does not consume the date. Further disjoint instruments can join that
+financial date while earlier candles are still forming. The account stores
+the initial symbols, the union of local opens and ordered follow-up batches.
+A follow-up can be a new group or a retry of an existing overdue exit.
+An executable overdue liquidation is retried before sizing a newly arrived
+group. No second trade engine or alternate set of balances is involved.
+
+On each poll the bridge excludes the symbol/date pairs already committed.
+If the worker died after a commit, the next poll can repair the missing
+monitor acknowledgment from runtime_open. Orders and fills, including their
+identities, remain untouched. The verifier checks each group's previous
+marks, causal FX, timing, allocation and remaining gross capacity in commit
+order. Unfilled cap rejections are reported as missed actions.
+
+Only the final completion transaction advances the participating strategies'
+local bars and posts the single daily valuation. A missing successor on a
+member of the current day prevents that close. Other eligible openings
+on that date may still join. The system does not start a new financial
+date on top of an unvalued predecessor. A prolonged gap across dates can
+therefore still cause missed opportunities. Never fill from a cached open
+to compensate.
+
+If a console is running during an update, stop it gracefully before
+relaunching. The 3F.1 build is checked against the evidence manifest under
+results/paper_trading_3f1. Do not change that file to waive a failed gate.
 
 ## Gate and change control
 

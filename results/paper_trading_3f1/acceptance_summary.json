@@ -1,0 +1,35 @@
+{
+  "build": "ef8912a8d5a3a4a0c6b0729501fd053a1c3da988f7f0a79adee899209ea720bc",
+  "engineering": "PASS",
+  "operational": "BLOCKED",
+  "observation": "INACTIVE",
+  "tests": 494,
+  "passed": 494,
+  "targeted": 104,
+  "targeted_failed": 0,
+  "staggered": 16,
+  "staggered_failed": 0,
+  "recovery_and_history": 51,
+  "corruption": 294,
+  "browser": 52,
+  "browser_failed": 0,
+  "ready_counts": [
+    22,
+    24,
+    19
+  ],
+  "stable_symbols": 12,
+  "clock_ok": false,
+  "cad_revision": "REVIEW_REQUIRED",
+  "final_blockers": {
+    "AUDNZD": "FUTURE_QUOTE",
+    "CADJPY": "REVISED_BAR",
+    "EURGBP": "FUTURE_QUOTE",
+    "EURJPY": "FUTURE_QUOTE",
+    "GBPNZD": "FUTURE_QUOTE",
+    "NZDCAD": "FUTURE_QUOTE",
+    "NZDJPY": "FUTURE_QUOTE",
+    "USDCAD": "FUTURE_QUOTE",
+    "XAUUSD": "FUTURE_QUOTE"
+  }
+}

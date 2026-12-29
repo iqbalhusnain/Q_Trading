@@ -16,8 +16,9 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/"src"),str(ROOT/"scripts")]
 from scripts.check_paper_account import verify
 
-OUT=ROOT/"results/paper_trading_3f"
-URL="http://127.0.0.1:8765"
+PORT=int(os.environ.get("PAPER_LAB_PORT","8765"))
+OUT=ROOT/"results"/("paper_trading_3f1" if PORT!=8765 else "paper_trading_3f")
+URL=f"http://127.0.0.1:{PORT}"
 checks=[]
 def check(case,ok):
     checks.append([case,"PASS" if ok else "FAIL"])
@@ -50,7 +51,7 @@ def exercise(folder,source):
     old.close()
     c.close()
     verified=verify(db,"runtime_lab")
-    args=[sys.executable,str(ROOT/"scripts/paper_app.py"),"--lab",str(folder),"--no-browser"]
+    args=[sys.executable,str(ROOT/"scripts/paper_app.py"),"--lab",str(folder),"--lab-port",str(PORT),"--no-browser"]
     start=time.monotonic()
     child=subprocess.Popen(args)
     try:

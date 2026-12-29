@@ -331,3 +331,7 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 
 ## 3F.1 final focused validation
 - 104 passed including 16 staggered, 26 runtime, 11 application, 35 recovery, 3 state recovery and 13 historical tests. The late liquidation/flip case initially showed momentum before risk reduction. Processing overdue exits before new batches corrected it. All 294 standard corruptions detected.
+
+## 3F.1 release - 29 December 2026
+- Full pytest passed 494 tests, two warnings, 880.90 seconds. Final overlapping targeted run passed 104, with 16 staggered cases. Engineering PASS. Operational BLOCKED. Prospective INACTIVE. See results/paper_trading_3f1 and FINAL_PAPER_TRADING_READINESS.md.
+- Leave the existing installed console under operator control. Gracefully restart to load the release. Require administrator clock recovery, a later completed CADJPY observation and reviewed approval, then three fresh 28/28 polls and explicit authorization. Never infer authorization from successful tests.
