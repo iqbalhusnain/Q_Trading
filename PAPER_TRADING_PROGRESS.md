@@ -282,3 +282,6 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 ## 3E checkpoint - synthetic consumer and dry-run monitor
 - First 18 runtime tests passed. Completed D1 sessions and an outstanding opening journal are verified separately. 70 sessions on 28 synthetic instruments exercised both sides, a flip, restart, duplicate delivery and backup/restore. Actual MT5 monitor dry run connected with 27 ready and no trading account access.
 - Remaining work includes final safeguards, replay evidence and full regression suite. PAPER_ACTIVE unavailable.
+
+## 3E checkpoint - 26 targeted runtime tests passed
+- Added overdue liquidation on reconnect, original due-time evidence and missed flip handling. Forced termination after opening commit and duplicate delivery reconciled. Full regression still running.

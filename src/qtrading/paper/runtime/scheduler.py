@@ -1,10 +1,8 @@
 """Observed-session polling without any account handle in the terminal path."""
 from contextlib import closing
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
-import time
 
 from . import Mode, gate
 from .engine import initialize, encode
@@ -26,7 +24,10 @@ def initialization(cache, target, readiness):
         s=row["symbol"]
         key=s+"|"+row["broker"]
         bars=load(cache,key)
-        if (decision(cache,key,bars)=="REVIEW_REQUIRED" or
+        state=decision(cache,key,bars)
+        if s in {"GBPAUD","USDJPY","XAGUSD","CADJPY"} and state!="APPROVED":
+            raise ValueError("required operator approval missing")
+        if (state=="REVIEW_REQUIRED" or
                 cache.execute("SELECT 1 FROM revisions WHERE symbol=?",(key,)).fetchone()):
             raise ValueError("unresolved revision")
         history[s]=[[str(date(t)),v[0],v[3],v[4]] for t,v in bars.items()]
@@ -106,6 +107,8 @@ def consume(runtime, events, stop):
                 break
             if kind=="open":
                 runtime.opening(**payload)
+            elif kind=="quote":
+                runtime.overdue_quote(**payload)
             elif kind=="completed":
                 runtime.completed(**payload)
             elif kind in ("pause","resume","suspend"):

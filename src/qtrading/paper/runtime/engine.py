@@ -2,10 +2,9 @@
 import hashlib
 import json
 import math
-import sqlite3
-from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+
 
 import numpy as np
 
@@ -20,6 +19,17 @@ from ..recovery import validate, seal, RecoveryRequired, check_quarantine
 LAB = "runtime_lab"
 INACTIVE = "runtime_inactive"
 
+
+def expired_flip(state):
+    return next((a["due_bar"] for a in state.pending_actions if a.get("expired")), None)
+
+
+def liquidation(action):
+    action.is_flip_close=False
+    action.is_exit=True
+    action.action="exit"
+    action.reason="missed_flip_exit"
+    action.local_order_id=f"P{action.parent_id}-X"
 
 def encode(value):
     raw = json.dumps(value, sort_keys=True, allow_nan=False)
@@ -94,6 +104,7 @@ class Runtime:
     def __init__(self, path, backup_root=None):
         self.path = Path(path)
         self.backup_root = backup_root
+        self._failed = False
         self.acct = PortfolioAccount.open(self.path,account_run_id=LAB)
         self.c = self.acct.conn
         try:
@@ -138,6 +149,8 @@ class Runtime:
             self.event(command,{})
 
     def check(self):
+        if self._failed:
+            raise RecoveryRequired("reopen after failed session")
         check_quarantine(self.c,LAB)
         mode,paused = self.c.execute("SELECT mode,paused FROM runtime_control").fetchone()
         if mode!="DRY_RUN" or self.acct.environment!="SYNTHETIC_TEST":
@@ -153,6 +166,9 @@ class Runtime:
     def opening(self, date, references, ticks, *, scheduled, decision, execution,
                 offline=False, invalid_fx=()):
         paused = self.check()
+        last_connection=self.c.execute("SELECT kind FROM runtime_events WHERE kind IN "
+                                       "('disconnected','open') ORDER BY id DESC LIMIT 1").fetchone()
+        offline=offline or bool(last_connection and last_connection[0]=="disconnected")
         prior = self.c.execute("SELECT raw FROM runtime_open").fetchone()
         if prior or self.c.execute("SELECT 1 FROM session_inputs WHERE trading_date=?", (date,)).fetchone():
             if prior and json.loads(prior[0])["date"]!=date:
@@ -166,6 +182,7 @@ class Runtime:
             raise ValueError("unknown or empty session")
         coord = self.coord
         misses, opens, timings = [], {}, []
+        self._failed = True
         with transaction(self.c):
             for sym, ref in references.items():
                 inst = coord.instruments[sym]
@@ -180,6 +197,10 @@ class Runtime:
                 if not tick or sym in invalid_fx:
                     self.event("invalid_market",dict(symbol=sym,date=date,fx=sym in invalid_fx))
                     reason = "missing_fx" if sym in invalid_fx else "no_valid_quote"
+                    if st.state=="PENDING_FLIP":
+                        due=True
+                        for pending in st.pending_actions:
+                            pending["expired"]=True
                     if due or st.pending_actions:
                         misses.append(dict(symbol=sym,reason=reason,exit_due=bool(due)))
                     if st.state=="PENDING_ENTRY":
@@ -187,9 +208,6 @@ class Runtime:
                         st.state="FLAT"
                         st.current_parent_id=None
                         st.scheduled_exit_bar=None
-                    elif st.state=="PENDING_FLIP":
-                        st.state="REVERSAL"
-                        st.pending_actions.clear()
                     else:
                         st.pending_actions=[a for a in st.pending_actions if a["action"]!="entry_after_exit"]
                     continue
@@ -199,17 +217,14 @@ class Runtime:
                     raise RecoveryRequired(str(out))
             accepted = []
             for a in coord.pending:
-                if (paused or offline or invalid_fx) and (a.is_entry or a.is_flip_open):
+                expired=expired_flip(coord.instruments[a.symbol].st) is not None
+                if (paused or offline or invalid_fx or expired) and (a.is_entry or a.is_flip_open):
                     misses.append(dict(symbol=a.symbol,reason="offline" if offline else "risk_paused",action=a.action))
                     if a.is_entry:
                         coord._consume_canonical_open(a)
                     continue
-                if a.is_flip_close and (paused or offline or invalid_fx):
-                    a.is_flip_close=False
-                    a.is_exit=True
-                    a.action="exit"
-                    a.reason="missed_flip_exit"
-                    a.local_order_id=f"P{a.parent_id}-X"
+                if a.is_flip_close and (paused or offline or invalid_fx or expired):
+                    liquidation(a)
                 if a.is_exit and offline:
                     misses.append(dict(symbol=a.symbol,reason="overdue_exit",action=a.action))
                 accepted.append(a)
@@ -218,6 +233,7 @@ class Runtime:
             rates,sources,marks=self.market.decision(date,required)
             day=coord.session_inputs(opens=opens,market_marks=marks,fx_sources=sources)
             day.update(date=date,bar=self.index,scheduled=scheduled,decision=decision,execution=execution,
+                       risk_block=bool(paused or offline or invalid_fx),offline=offline,
                        misses=misses,close_ts=date+"T23:59:59Z",timing=timings)
             for miss in misses:
                 miss.update(scheduled=scheduled,detected=execution)
@@ -231,11 +247,18 @@ class Runtime:
                 signal=last.get("signal_observed",confirm)
                 if not instant(confirm)<=instant(signal)<=td:
                     raise ValueError("signal not yet observed")
-                if instant(confirm)>td:
-                    raise ValueError("decision precedes signal")
+                original_due=scheduled
+                st=coord.instruments[a.symbol].st
+                due_index=expired_flip(st) or st.scheduled_exit_bar
+                if a.is_exit and due_index is not None and a.bar>due_index:
+                    due_date=coord.instruments[a.symbol].dates[due_index]
+                    original=json.loads(self.c.execute(
+                        "SELECT inputs_json FROM session_inputs WHERE trading_date=?",(due_date,)).fetchone()[0])
+                    original_due=original["scheduled"]
+                    ref=original["opens"][a.symbol]["open"]
                 timings.append(dict(symbol=a.symbol,action=a.action,signal_observed=signal,
-                    confirmed=confirm,scheduled=scheduled,decision=decision,first_quote=q["seen"],
-                    executed=execution,latency_seconds=(te-t0).total_seconds(),reference=ref,
+                    confirmed=confirm,scheduled=original_due,decision=decision,first_quote=q["seen"],
+                    executed=execution,latency_seconds=(te-instant(original_due)).total_seconds(),reference=ref,
                     price=a.price,difference=a.price-ref,slippage=(a.price-ref)*(1 if a.side=="buy" else -1)))
             if accepted:
                 results=coord.process_pending(ts_utc=execution,fx_quotes=rates,market_marks=marks,fx_sources=sources)
@@ -245,6 +268,7 @@ class Runtime:
             self.c.execute("INSERT INTO runtime_open VALUES (1,?,?)",encode(day))
             self.event("open",dict(date=date,misses=misses,timing=timings))
             seal(self.c)
+        self._failed = False
         return "ok"
 
     def completed(self,date,closes,confirmed,signal_observed=None):
@@ -267,6 +291,7 @@ class Runtime:
             if spread<0 or not 0<q["low"]<=q["bid"]<=q["high"]:
                 raise ValueError("invalid close")
             day["opens"][s].update(spread=spread,raw_spread=spread)
+        self._failed = True
         with transaction(self.c):
             self.coord.complete(date,day)
             self.market.update(date,closes)
@@ -275,9 +300,72 @@ class Runtime:
             self.c.execute("DELETE FROM runtime_open")
             refresh_writer_lock(self.c,account_run_id=LAB,owner=self.acct.owner)
             seal(self.c)
+        self._failed = False
         self.index+=1
         result=self.reconcile()
         if self.backup_root:
             folder=backup(self.path,self.backup_root,LAB)
             self.event("backup",folder.name)
         return result
+
+    def overdue_quote(self, symbol, tick, execution):
+        """Retry a missed scheduled liquidation only. Never revive expired entries."""
+        self.check()
+        self.reconcile()
+        row=self.c.execute("SELECT raw FROM runtime_open WHERE id=1").fetchone()
+        if not row:
+            return "no_session"
+        day=json.loads(row[0])
+        followups=day.setdefault("followups",[])
+        if (not any(m["symbol"]==symbol and m.get("exit_due") for m in day["misses"])
+                or any(symbol in f["opens"] for f in followups)):
+            return "not_due"
+        at=instant(execution)
+        last=instant((followups or [day])[-1]["execution"])
+        if (execution[:10]!=day["date"] or at<=last or instant(tick["seen"])<=last
+                or not usable(tick,instant(day["decision"]),at,instant(day["scheduled"]))):
+            self.event("invalid_market",dict(symbol=symbol,reason="overdue_quote"))
+            return "invalid"
+        coord=self.coord
+        original=day["opens"][symbol]
+        q=dict(original,bid=tick["bid"],ask=tick["ask"],quote_ts_utc=tick["source"],
+               ts_utc=execution,seen=tick["seen"],candidates=[tick])
+        self._failed=True
+        with transaction(self.c):
+            coord.on_open(symbol,q)
+            if len(coord.pending)==2 and coord.pending[0].is_flip_close and coord.pending[1].is_flip_open:
+                coord.pending.pop()
+                liquidation(coord.pending[0])
+            if len(coord.pending)!=1 or not coord.pending[0].is_exit:
+                raise RecoveryRequired("expected one overdue exit")
+            action=coord.pending[0]
+            required={s for s,p in self.acct.positions.items() if p.quantity}
+            rates,sources,marks=self.market.decision(day["date"],required)
+            batch=coord.session_inputs(opens={symbol:q},market_marks=marks,fx_sources=sources)
+            prior=json.loads(self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",
+                             (coord.instruments[symbol].dates[-1],)).fetchone()[0])
+            ref=q["open"]
+            scheduled=day["scheduled"]
+            state=coord.instruments[symbol].st
+            due=expired_flip(state) or state.scheduled_exit_bar
+            if q["bar"]>due:
+                old=json.loads(self.c.execute("SELECT inputs_json FROM session_inputs WHERE trading_date=?",
+                              (coord.instruments[symbol].dates[due],)).fetchone()[0])
+                ref=old["opens"][symbol]["open"]
+                scheduled=old["scheduled"]
+            diff=action.price-ref
+            timing=dict(symbol=symbol,action="exit",signal_observed=prior["signal_observed"],
+                        confirmed=prior["confirmed"],scheduled=scheduled,decision=day["decision"],
+                        first_quote=tick["seen"],executed=execution,latency_seconds=(at-instant(scheduled)).total_seconds(),
+                        reference=ref,price=action.price,difference=diff,slippage=diff*(1 if action.side=="buy" else -1))
+            batch.update(date=day["date"],decision=day["decision"],execution=execution,scheduled=day["scheduled"],
+                         close_ts=day["close_ts"],misses=[],timing=[timing],risk_block=True)
+            result,=coord.process_pending(ts_utc=execution,fx_quotes=rates,market_marks=marks,fx_sources=sources)
+            if result["status"]!="ok":
+                raise RecoveryRequired("overdue liquidation failed")
+            followups.append(batch)
+            self.c.execute("UPDATE runtime_open SET raw=?,checksum=? WHERE id=1",encode(day))
+            self.event("late_exit",timing)
+            seal(self.c)
+        self._failed=False
+        return "ok"

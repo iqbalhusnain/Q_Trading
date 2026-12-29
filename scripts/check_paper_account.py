@@ -173,6 +173,7 @@ class Replay:
             self.match("instruments", (sym,), active=1, contract_multiplier=multiplier(sym),
                        currency=None, quote_currency=None)
         self.last_confirmation={}
+        self.overdue={}
         previous = self.runtime_seed() if self.runtime else None
         for bar in range(len(sessions)):
             self.context = f"session_inputs bar {bar}"
@@ -187,11 +188,14 @@ class Replay:
                     raise Unverifiable(f"session_inputs bar {bar}: missing {name}")
             if self.runtime:
                 self.runtime_timing(day,previous)
+                self.check_followups(day,previous)
             if self.historical:
                 self.historical_session(day, previous, bar, row["trading_date"])
             else:
                 self.validate_session(day, previous, bar, row["trading_date"])
             self.execute(day, previous)
+            if self.runtime:
+                self.execute_followups(day,previous)
             self.mark(day)
             previous = day
         if self.runtime:
@@ -203,6 +207,8 @@ class Replay:
                 day["fx_closes"]=previous["fx_closes"]
                 self.decision(day,previous,day["date"])
                 self.execute(day,previous)
+                self.check_followups(day,previous)
+                self.execute_followups(day,previous)
         if checkpoint and self.historical and ("partial_flip",) in self.tables["account_config"]:
             self.context = "partial_flip"
             day = json.loads(self.match("account_config", ("partial_flip",))["value_json"])
@@ -238,6 +244,22 @@ class Replay:
                     max_daily_equity_error_usd=max((d["error_usd"] for d in self.daily),default=0),
                     max_error_usd=self.max_error, status="PASS")
 
+    def check_followups(self,day,previous):
+        last=instant(day["execution"])
+        for f in day.get("followups",[]):
+            a,=f["intents"]
+            require(a["action"]=="exit" and a["symbol"] in self.overdue and
+                    f["date"]==day["date"] and f["scheduled"]==day["scheduled"] and
+                    last<instant(f["timing"][0]["first_quote"]),"invalid overdue retry")
+            self.runtime_timing(f,previous)
+            last=instant(f["execution"])
+
+    def execute_followups(self,day,previous):
+        for f in day.get("followups",[]):
+            f["fx_closes"]=previous["fx_closes"]
+            self.decision(f,previous,f["date"])
+            self.execute(f,previous)
+
     def runtime_seed(self):
         raw,checksum=self.conn.execute("SELECT raw,checksum FROM runtime_seed WHERE id=1").fetchone()
         self.check("runtime seed",hashlib.sha256(raw.encode()).hexdigest(),checksum)
@@ -271,7 +293,13 @@ class Replay:
         for sym,q in day["opens"].items():
             self.check("local opening index",q["bar"],len(self.local_dates[sym]))
             require(day["date"]>self.local_dates[sym][-1],"repeated opening")
+        for m in day["misses"]:
+            if m.get("exit_due"):
+                symbol=m["symbol"]
+                require(symbol in self.active,"unowned overdue exit")
+                self.overdue.setdefault(symbol,(day["scheduled"],day["opens"][symbol]["open"]))
         for a,t in zip(day["intents"],day["timing"]):
+            require(not day["risk_block"] or a["action"]=="exit","forbidden risk increase")
             sym=a["symbol"]
             q=day["opens"][sym]
             eligible=[x for x in q["candidates"] if 0<x["bid"]<=x["ask"]<math.inf and
@@ -286,11 +314,14 @@ class Replay:
             confirmation,signal=self.last_confirmation.get(sym,(day["scheduled"],day["scheduled"]))
             require(instant(confirmation)<=instant(signal)<=decision,"signal not yet known")
             price=tick["ask" if a["side"]=="buy" else "bid"]
-            delta=price-q["open"]
+            due,ref=day["scheduled"],q["open"]
+            if a["action"]=="exit":
+                due,ref=self.overdue.pop(sym,(due,ref))
+            delta=price-ref
             self.check("runtime timing",t,dict(symbol=sym,action=a["action"],signal_observed=signal,
-                confirmed=confirmation,scheduled=day["scheduled"],decision=day["decision"],
-                first_quote=tick["seen"],executed=day["execution"],latency_seconds=(execution-start).total_seconds(),
-                reference=q["open"],price=price,difference=delta,slippage=delta*(1 if a["side"]=="buy" else -1)))
+                confirmed=confirmation,scheduled=due,decision=day["decision"],
+                first_quote=tick["seen"],executed=day["execution"],latency_seconds=(execution-instant(due)).total_seconds(),
+                reference=ref,price=price,difference=delta,slippage=delta*(1 if a["side"]=="buy" else -1)))
 
     def historical_session(self, day, prev, bar, date):
         """Rebuild each latest observable price from the sparse session journal."""

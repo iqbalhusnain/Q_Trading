@@ -166,3 +166,123 @@ def test_end_to_end(tmp_path):
     assert result["flipped_parents"] and result["open_positions"]==0
     assert result["max_error_usd"]<=1e-6
     assert any(m.get("exit_due") for m in snapshot(db)["missed"])
+    assert any(t["latency_seconds"]>86400 for t in snapshot(db)["timing"])
+
+
+def test_persisted_outage_before_open(db):
+    consume(Runtime(db),[("disconnected",{}),("shutdown",{})],Event())
+    op,end=frame(601)
+    consume(Runtime(db),[("open",op),("completed",end)],Event())
+    out=snapshot(db)
+    assert not out["positions"]
+    assert all(m["reason"]=="offline" for m in out["missed"])
+
+
+def test_no_broker_capability(db,monkeypatch):
+    class Trap:
+        def __getattr__(self, name):
+            raise AssertionError(name)
+    monkeypatch.setitem(sys.modules,"MetaTrader5",Trap())
+    with closing(Runtime(db)) as rt:
+        op,end=frame(601)
+        rt.opening(**op)
+        assert rt.completed(**end)["financial"]["fills"]==2
+
+
+def test_disputed_fx_rejected():
+    from qtrading.paper.market_data.readiness import conversion
+    row=dict(symbol="AUDJPY",opening="2026-12-29",opening_ts=10,last="2026-12-28")
+    source=dict(row,symbol="USDJPY",_close=150,compatible=True,session_check="COMPLETE",
+                revision="REVIEW_REQUIRED")
+    assert conversion(row,{"USDJPY":source})["decision_fx"]=="DISPUTED_SOURCE"
+
+
+def test_no_predecision_fill(db):
+    op,end=frame(601)
+    op["decision"]=DATES[601]+"T00:00:01Z"
+    with closing(Runtime(db)) as rt:
+        with pytest.raises(ValueError,match="signal not yet"):
+            rt.opening(**op)
+        with pytest.raises(RecoveryRequired):
+            rt.opening(**op)
+    assert verify(db,LAB)["fills"]==0
+
+
+def test_same_session_exit_on_reconnection(db):
+    with closing(Runtime(db)) as rt:
+        for i in range(601,621):
+            op,end=frame(i)
+            rt.opening(**op)
+            rt.completed(**end)
+        op,end=frame(621)
+        op["ticks"]["EURUSD"]=[]
+        rt.opening(**op)
+    with closing(Runtime(db)) as rt:
+        delayed=frame(621,delay=75)[0]
+        tick=delayed["ticks"]["EURUSD"][-1]
+        assert rt.overdue_quote("EURUSD",tick,delayed["execution"])=="ok"
+        assert rt.overdue_quote("EURUSD",tick,delayed["execution"])=="not_due"
+        rt.completed(**end)
+    report=snapshot(db)
+    assert any(t["latency_seconds"]==75 and t["symbol"]=="EURUSD" for t in report["timing"])
+    assert verify(db,LAB)["status"]=="PASS"
+
+
+def test_unavailable_flip_quote_only_reduces_risk(db):
+    with closing(Runtime(db)) as rt:
+        for i in range(601,635):
+            op,end=frame(i)
+            if i==634:
+                op["ticks"]["XAUUSD"]=[]
+            rt.opening(**op)
+            rt.completed(**end)
+    with closing(Runtime(db)) as rt:
+        op,end=frame(635)
+        rt.opening(**op)
+        rt.completed(**end)
+    out=snapshot(db)
+    assert not any(p["symbol"]=="XAUUSD" for p in out["positions"])
+    assert out["timing"][-1]["action"]=="exit"
+    assert out["timing"][-1]["scheduled"][:10]==DATES[634]
+    assert verify(db,LAB)["flipped_parents"]==0
+
+
+def test_unexpected_process_death_after_execution(db):
+    import subprocess
+    program = """
+import sys
+from pathlib import Path
+sys.path[:0]=['src','scripts','.']
+from scripts.exercise_paper_runtime import frame
+from qtrading.paper.runtime.engine import Runtime
+rt=Runtime(Path(sys.argv[1]))
+rt.opening(**frame(601)[0])
+print('COMMITTED',flush=True)
+sys.stdin.readline()
+"""
+    child=subprocess.Popen([sys.executable,"-c",program,str(db)],cwd=ROOT,
+                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    try:
+        assert child.stdout.readline().strip()=="COMMITTED"
+    finally:
+        child.kill()
+        child.wait(timeout=15)
+    assert child.returncode!=0
+    with closing(Runtime(db)) as rt:
+        op,end=frame(601)
+        assert rt.opening(**op)=="duplicate"
+        rt.completed(**end)
+    assert verify(db,LAB)["fills"]==2
+
+
+def test_empty_monitor_disconnect_is_read_only(tmp_path):
+    class Disconnected:
+        def connect(self,terminal):
+            return False
+        def close(self):
+            pass
+    monitor=Monitor(tmp_path,mode="DRY_RUN",api=Disconnected())
+    assert monitor.poll()["status"]=="TERMINAL_DISCONNECTED"
+    assert not (tmp_path/"feed.sqlite").exists()
+    with closing(sqlite3.connect(tmp_path/"monitor.sqlite")) as c:
+        assert not c.execute("SELECT name FROM sqlite_master WHERE name='fills'").fetchone()

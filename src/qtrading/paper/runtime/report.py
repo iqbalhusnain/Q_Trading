@@ -33,7 +33,7 @@ def snapshot(path):
                     if st["pending_actions"]}, positions=rows("SELECT * FROM positions WHERE quantity!=0"),
                     completed=rows("SELECT * FROM parent_trades WHERE state='CLOSED'"),
                     account=json.loads(c.execute("SELECT value_json FROM account_config WHERE key='account_state'").fetchone()[0]),
-                    daily=days, timing=[v for e in events if e["kind"]=="open" for v in e["body"]["timing"]],
+                    daily=days, timing=[v for e in events if e["kind"]=="open" for v in e["body"]["timing"]]+[e["body"] for e in events if e["kind"]=="late_exit"],
                     missed=[v for e in events if e["kind"]=="open" for v in e["body"]["misses"]],
                     incidents=[e for e in events if e["kind"] in ("invalid_market","disconnected","discrepancy")],
                     reconciliation=last("reconciliation"), backup=last("backup"), heartbeat=events[-1] if events else None)
