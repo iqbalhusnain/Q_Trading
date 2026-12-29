@@ -114,6 +114,17 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
                 d=day["date"]
                 ack(day["opens"],d)
                 local={s:k for k,syms in upcoming.items() if str(date(k))==d for s in syms}
+                # Retry previously missed risk reduction before allocating a
+                # new batch. Already committed retries need no further quotes.
+                followups=day.get("followups",[])
+                closed={s for f in followups if f.get("kind")!="opening" for s in f["opens"]}
+                for batch in [day,*followups]:
+                    for miss in batch["misses"]:
+                        k=miss["symbol"]
+                        if (miss.get("exit_due") and k not in closed and k in rows
+                                and rows[k]["status"]=="READY" and str(date(current[k]))==d):
+                            for tick in quote(k):
+                                rt.overdue_quote(k,tick,stamp(clock()))
                 if not local:
                     closes={}
                     for s in day["opens"]:
@@ -125,13 +136,6 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
                             raise ValueError("opening revision")
                         closes[s]=dict(bid=c,ask=c+spread,low=l,high=h)
                     if len(closes)!=len(day["opens"]):
-                        for batch in [day,*day.get("followups",[])]:
-                            for miss in batch["misses"]:
-                                k=miss["symbol"]
-                                if (miss.get("exit_due") and k in rows and rows[k]["status"]=="READY"
-                                        and str(date(current[k]))==d):
-                                    for tick in quote(k):
-                                        rt.overdue_quote(k,tick,stamp(clock()))
                         return "awaiting successor"
                     rt.completed(d,closes,stamp(clock()))
                     continue

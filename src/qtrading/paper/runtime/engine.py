@@ -280,12 +280,25 @@ class Runtime:
                     confirmed=confirm,scheduled=original_due,decision=decision,first_quote=q["seen"],
                     executed=execution,latency_seconds=(te-instant(original_due)).total_seconds(),reference=ref,
                     price=a.price,difference=a.price-ref,slippage=(a.price-ref)*(1 if a.side=="buy" else -1)))
+            executed=timings
             if accepted:
                 results=coord.process_pending(ts_utc=execution,fx_quotes=rates,market_marks=marks,fx_sources=sources)
                 if len(results)!=len(accepted) or any(
                         r["status"]!="ok" and not (r["status"]=="rejected" and
                         r.get("reason")=="gross_exposure_cap" and r["action"]=="entry") for r in results):
                     raise RecoveryRequired(str(results))
+                rejected={r["symbol"] for r in results if r["status"]=="rejected"}
+                if rejected:
+                    # The verifier needs all submitted intents to reconstruct capacity.
+                    # The dashboard must count only successful simulated executions.
+                    executed=[]
+                    for timing in timings:
+                        if timing["action"]=="entry" and timing["symbol"] in rejected:
+                            misses.append(dict(symbol=timing["symbol"],action="entry",
+                                               scheduled=timing["scheduled"],detected=execution,
+                                               reason="gross_exposure_cap"))
+                        else:
+                            executed.append(timing)
             coord.checkpoint(coord.instruments)
             if session:
                 # Keep a single union of local bars for the eventual valuation.
@@ -296,7 +309,7 @@ class Runtime:
                 self.c.execute("UPDATE runtime_open SET raw=?,checksum=? WHERE id=1",encode(session))
             else:
                 self.c.execute("INSERT INTO runtime_open VALUES (1,?,?)",encode(day))
-            self.event("open",dict(date=date,misses=misses,timing=timings))
+            self.event("open",dict(date=date,misses=misses,timing=executed))
             seal(self.c)
         self._failed = False
         return "ok"

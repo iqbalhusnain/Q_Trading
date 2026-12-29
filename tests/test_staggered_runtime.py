@@ -26,7 +26,6 @@ class Tape:
         self.root = root
         self.path = root/"account.db"
         self.tracks = tracks
-        self.offset = {}
         self.factor = {}
         self.rows = {}
         self.current = {}
@@ -103,8 +102,7 @@ def tape(tmp_path,monkeypatch):
 
 def test_later_open(tape):
     tape.advance("EURUSD",601)
-    # D-1 needs confirmation for both. Simulate a different prior calendar
-    # by staging the first observed D session on a fresh warm account below.
+    # A missing metal successor must prevent premature valuation.
     assert tape.poll()=="awaiting successor"
     assert not tape.result()["daily_valuations"]
 
@@ -209,6 +207,10 @@ def test_cap_across_batches(tape,ratio):
     n=a.rt.c.execute("SELECT abs(qty)*price*multiplier FROM fills WHERE symbol='XAUUSD'").fetchone()
     if ratio==15:
         assert n is None
+        from qtrading.paper.runtime.report import snapshot
+        report=snapshot(a.path)
+        assert len(report["timing"])==1
+        assert report["missed"][-1]["reason"]=="gross_exposure_cap"
         assert a.rt.c.execute("SELECT category FROM accounting_incidents").fetchone()[0]=="gross_exposure_cap"
     else:
         target=100000+(1-2*ratio)*100000/28
@@ -217,7 +219,8 @@ def test_cap_across_batches(tape,ratio):
     confirm(a,601)
 
 
-def test_exit_then_flip(tmp_path,monkeypatch):
+@pytest.mark.parametrize("late",[False,True])
+def test_exit_then_flip(tmp_path,monkeypatch,late):
     a=Tape(tmp_path,monkeypatch,{"EURUSD":("EURUSD",0),"XAUUSD":("XAUUSD",13)})
     try:
         for i in range(601,621):
@@ -225,14 +228,16 @@ def test_exit_then_flip(tmp_path,monkeypatch):
                 a.advance(k,i)
             assert a.poll()=="opened"
         confirm(a,620)
-        a.advance("EURUSD",621)
+        a.advance("EURUSD",621,status="STALE_QUOTE" if late else "READY",delay=310 if late else 3)
         assert a.poll()=="opened"
         a.restart()
+        a.rows["EURUSD"]["status"]="READY"
         a.advance("XAUUSD",621,1)
         assert a.poll()=="opened"
         day=a.pending()
-        assert [r["action"] for r in day["intents"]]==["exit"]
-        assert [r["action"] for r in day["followups"][0]["intents"]]==["flip_close","flip_open"]
+        exit_batch=day["followups"][0] if late else day
+        assert [r["action"] for r in exit_batch["intents"]]==["exit"]
+        assert [r["action"] for r in day["followups"][int(late)]["intents"]]==["flip_close","flip_open"]
         assert a.result()["flipped_parents"]==1
         assert confirm(a,621)["financial"]["max_error_usd"]<=1e-6
     finally:a.rt.close()
@@ -293,3 +298,64 @@ def test_tampered_second_batch(tape):
     with pytest.raises(Exception,match="nonchronological execution"):
         tape.result()
 
+def test_kill_after_metal_commit_before_ack(tape):
+    """Terminate a separate account writer after SQLite commit, before queue ack."""
+    import subprocess
+    a=tape
+    open_fx(a)
+    a.advance("XAUUSD",601,1)
+    report=a.monitor.poll()
+    a.rt.close()
+    symbol="XAUUSD"
+    payload=dict(report=report,bar=a.daily(symbol,1),tick=a.quote(symbol)[0],t=a.t)
+    program="""
+import json,sys
+from pathlib import Path
+sys.path[:0]=["src","scripts","."]
+from scripts.exercise_paper_runtime import Runtime
+from qtrading.paper.runtime.bridge import deliver
+root=Path(sys.argv[1])
+data=json.loads(sys.stdin.readline())
+class Broker:
+    def daily(self,s,n):
+        assert s=="XAUUSD"
+        return data["bar"]
+    def quote(self,s,*args):
+        assert s=="XAUUSD"
+        return data["tick"],"READY"
+def clock():
+    data["t"]+=.01
+    return data["t"]
+rt=Runtime(root/"account.db")
+opening=rt.opening
+def barrier(*args,**kwargs):
+    assert opening(*args,**kwargs)=="ok"
+    print("METAL COMMITTED",flush=True)
+    sys.stdin.readline()
+rt.opening=barrier
+deliver(root,rt,data["report"],Broker(),clock=clock)
+"""
+    proc=subprocess.Popen([sys.executable,"-c",program,str(a.root)],cwd=ROOT,
+                          stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    try:
+        proc.stdin.write(json.dumps(payload)+"\n")
+        proc.stdin.flush()
+        assert proc.stdout.readline().strip()=="METAL COMMITTED"
+    finally:
+        proc.kill()
+        proc.wait(timeout=15)
+        a.rt=Runtime(a.path)
+    assert proc.returncode!=0
+    def receipts():
+        return [tuple(r) for r in a.rt.c.execute(
+            "SELECT fill_id,order_id,event_identity,execution_ts_utc,qty,price FROM fills ORDER BY id")]
+    original=receipts()
+    assert len(original)==2
+    with closing(sqlite3.connect(a.root/"monitor.sqlite")) as c:
+        assert c.execute("SELECT processed FROM delivery WHERE symbol=? ORDER BY opening DESC LIMIT 1",
+                         (symbol,)).fetchone()[0] is None
+    assert a.poll()=="awaiting successor"
+    assert a.poll()=="awaiting successor"
+    assert receipts()==original
+    assert confirm(a,601)["financial"]["max_error_usd"]<=1e-6
+    assert a.result()["daily_valuations"]==2

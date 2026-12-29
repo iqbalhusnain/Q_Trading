@@ -323,3 +323,11 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 - Reproduced the later XAUUSD opening returning awaiting successor on ed155e6. The account now commits disjoint batches under a single pending financial date. Independent replay rebuilds each decision before the day closes.
 - Fourteen staggered scenarios passed within 51 targeted runtime/application tests. Historical 15912-day verification and the retained 70-day synthetic account passed. An early regression on legacy overdue followups lacked a global bar field. Fixed the verifier to apply that check to opening batches and retain the overdue path.
 - Installed console already running. Three observations returned 22, 24 and 19 ready. CADJPY still has no later completed session. Windows Time disabled, NoSync, administrator required. No activation. Full suite underway.
+
+## 3F.1 checkpoint - recovery and operations
+- Forced process termination after the later batch committed and before monitor acknowledgment preserved original fills on restart. Exposure cap rejection no longer appears as an execution in dashboard timing. A stale scheduled exit recovering alongside a new metal flip now closes before that flip is processed.
+- Restored historical verification from the retained 3C.4 database returned 439 parents, 1204 fills and 15912 daily valuations, USD 112109.61805902966, zero daily discrepancy. 52 synthetic browser checks passed on an isolated port.
+- Two fresh CADJPY downloads matched the pending candidate with zero regime/crossing changes and zero subsequent completed sessions. No approval. Median offsets +3.3439421 s and +3.3501804 s on recheck. Windows administrator action required. See FINAL_PAPER_TRADING_READINESS.md.
+
+## 3F.1 final focused validation
+- 104 passed including 16 staggered, 26 runtime, 11 application, 35 recovery, 3 state recovery and 13 historical tests. The late liquidation/flip case initially showed momentum before risk reduction. Processing overdue exits before new batches corrected it. All 294 standard corruptions detected.
