@@ -1,0 +1,27 @@
+case,seconds,status
+test_locked_and_inactive,0.037,PASS
+test_initialization,8.055,PASS
+test_quote_latency_and_duplicate,4.026,PASS
+test_missed_entry[shutdown],1.737,PASS
+test_missed_entry[paused],1.485,PASS
+test_missed_entry[invalid_fx],1.213,PASS
+test_missed_entry[future],1.213,PASS
+test_missed_entry[missing],1.545,PASS
+test_recovery_backup,1.622,PASS
+test_disconnect_weekend_shutdown,0.967,PASS
+test_emergency,1.544,PASS
+test_corruption_suspends[UPDATE daily_equity SET equity_usd=0],1.049,PASS
+test_corruption_suspends[UPDATE strategy_states SET state_json='{}'],1.079,PASS
+test_corruption_suspends[UPDATE runtime_seed SET checksum='bad'],0.990,PASS
+test_corruption_suspends[UPDATE positions SET quantity=10],1.104,PASS
+test_corruption_suspends[UPDATE fills SET execution_ts_utc='2000-01-01'],0.996,PASS
+test_timing_tamper,0.890,PASS
+test_end_to_end,74.007,PASS
+test_persisted_outage_before_open,2.303,PASS
+test_no_broker_capability,1.203,PASS
+test_disputed_fx_rejected,0.001,PASS
+test_no_predecision_fill,1.149,PASS
+test_same_session_exit_on_reconnection,8.581,PASS
+test_unavailable_flip_quote_only_reduces_risk,12.761,PASS
+test_unexpected_process_death_after_execution,8.663,PASS
+test_empty_monitor_disconnect_is_read_only,0.033,PASS

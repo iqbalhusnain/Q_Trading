@@ -1,0 +1,9 @@
+kind,detected,exit_due,reason,scheduled,symbol,action,case,seconds,status
+event,2012-06-18T00:00:05Z,True,no_valid_quote,2012-06-18T00:00:00Z,XAUUSD,,,,
+event,2012-06-18T00:00:05Z,,overdue_exit,2012-06-18T00:00:00Z,USDJPY,exit,,,
+test,,,,,,,test_missed_entry[shutdown],1.737,PASS
+test,,,,,,,test_missed_entry[paused],1.485,PASS
+test,,,,,,,test_missed_entry[invalid_fx],1.213,PASS
+test,,,,,,,test_missed_entry[future],1.213,PASS
+test,,,,,,,test_missed_entry[missing],1.545,PASS
+test,,,,,,,test_same_session_exit_on_reconnection,8.581,PASS

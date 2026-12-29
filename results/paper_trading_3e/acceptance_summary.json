@@ -1,0 +1,41 @@
+{
+  "engineering": "PASS",
+  "operational": "BLOCKED",
+  "stable": 27,
+  "unresolved": [
+    "CADJPY"
+  ],
+  "approved": [
+    "GBPAUD",
+    "USDJPY",
+    "XAGUSD"
+  ],
+  "dry_run": {
+    "observed": "2026-12-29T01:41:08Z",
+    "mode": "DRY_RUN",
+    "status": "CONNECTED",
+    "ready": 27
+  },
+  "full": 469,
+  "passed": 469,
+  "runtime_tests": 26,
+  "corruption_detected": 294,
+  "synthetic": {
+    "carried_marks": 0,
+    "carried_fx_marks": 0,
+    "local_bars": 18759,
+    "flipped_parents": 1,
+    "account_run_id": "runtime_lab",
+    "initial_equity_usd": 100000.0,
+    "instruments": 28,
+    "completed_parents": 4,
+    "fills": 10,
+    "daily_valuations": 70,
+    "position_marks": 81,
+    "open_positions": 0,
+    "ending_equity_usd": 99979.79199888985,
+    "max_daily_equity_error_usd": 0.0,
+    "max_error_usd": 0.0,
+    "status": "PASS"
+  }
+}

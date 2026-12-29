@@ -65,3 +65,10 @@ Do not promote any disputed candidate without explicit operator approval.
 Use the current session witness and independent FX checks. Do not relax
 the zero future acceptance rule or alter Windows time automatically.
 The last live series was 24/28 stable. No 3E or prospective activation.
+
+## 3E runtime boundary
+Read PAPER_RUNTIME_SPEC.md, PAPER_RUNTIME_OPERATING_GUIDE.md and
+PAPER_RUNTIME_SAFETY_REPORT.md before runtime work. Keep the read-only
+monitor separate from synthetic execution. Never activate PAPER_ACTIVE.
+CADJPY remains under revision review. Revalidate before any approval.
+3F requires a separate assignment and observation requires explicit consent.

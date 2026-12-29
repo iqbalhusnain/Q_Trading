@@ -285,3 +285,8 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 
 ## 3E checkpoint - 26 targeted runtime tests passed
 - Added overdue liquidation on reconnect, original due-time evidence and missed flip handling. Forced termination after opening commit and duplicate delivery reconciled. Full regression still running.
+
+## 3E - 29 December 2026 - inactive runtime verified, operations blocked
+- Full suite 469 passed in 913.25 seconds with two plugin deprecation warnings, including 26 runtime cases. All 294 corruption checks passed.
+- Restored synthetic account across 70 sessions and 28 instruments, four parents, one flip, ten fills, no remaining positions. USD 99979.79199888985 ending equity and zero maximum independent discrepancy. Retained historical ledger passed all 15912 daily valuations.
+- See results/paper_trading_3e and PAPER_RUNTIME_SAFETY_REPORT.md. Real dry run connected at 27/28. CADJPY requires subsequent confirmation and review. Restore trusted Windows clock synchronization manually. Live financial handoff remains disabled. No observation began. Await separate 3F assignment.

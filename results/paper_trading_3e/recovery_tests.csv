@@ -1,0 +1,12 @@
+case,seconds,status
+test_quote_latency_and_duplicate,4.026,PASS
+test_recovery_backup,1.622,PASS
+test_emergency,1.544,PASS
+test_corruption_suspends[UPDATE daily_equity SET equity_usd=0],1.049,PASS
+test_corruption_suspends[UPDATE strategy_states SET state_json='{}'],1.079,PASS
+test_corruption_suspends[UPDATE runtime_seed SET checksum='bad'],0.990,PASS
+test_corruption_suspends[UPDATE positions SET quantity=10],1.104,PASS
+test_corruption_suspends[UPDATE fills SET execution_ts_utc='2000-01-01'],0.996,PASS
+test_timing_tamper,0.890,PASS
+test_persisted_outage_before_open,2.303,PASS
+test_same_session_exit_on_reconnection,8.581,PASS
