@@ -57,3 +57,11 @@ market-data changes. Keep the fixed read-only allowlist, independent private
 cache and strict future quote and revision gates. Never commit broker
 observations or account details. Engineering passed but terminal readiness
 failed. Do not start 3E or activate observation without separate direction.
+
+## 3D.1 safety and holds
+Consult MT5_READINESS_RESOLUTION.md and MT5_REVISION_POLICY.md. Keep
+the original market cache, repeat retrievals and working copies separate.
+Do not promote any disputed candidate without explicit operator approval.
+Use the current session witness and independent FX checks. Do not relax
+the zero future acceptance rule or alter Windows time automatically.
+The last live series was 24/28 stable. No 3E or prospective activation.

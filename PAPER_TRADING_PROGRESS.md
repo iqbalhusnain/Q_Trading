@@ -267,3 +267,10 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 ## 3D.1 checkpoint - second broker date
 - Detected delayed D1 rollover and a new CADJPY December 28 close and spread revision. Added rollover guard. All 35 targeted MT5 tests passed after validating the supported ten-point gold tick grid.
 - Fresh init-v3 and independent init-v4 confirmed all four candidate rows, no regime or eligible crossing changes and 15 subsequent sessions for December 9. No operator approvals applied. Final stability run in check-v3 and full pytest underway.
+
+## 3D.1 final live checks
+- Three read-only terminal connections each yielded 24 stable READY. All 28 quote, FX, contract, D1 and indicator checks passed. GBPAUD, USDJPY, XAGUSD and CADJPY await explicit approval. No system clock changes. All 294 corruption cases detected. Full test completion pending.
+
+## 3D.1 verification complete
+- Engineering PASS. Terminal readiness BLOCKED at 24/28 pending four approvals. 443 full tests passed, no skips or failures, two dependency warnings. Targeted MT5 checks 35 passed. A separate production-path cold-cache probe rejected a missing Friday, passed with the actual session supplied and rejected the omission on refresh.
+- See MT5_READINESS_RESOLUTION.md and results/paper_trading_3d1. Do not start 3E.

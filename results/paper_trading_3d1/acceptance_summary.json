@@ -1,0 +1,30 @@
+{
+  "engineering": "PASS",
+  "terminal_readiness": "BLOCKED",
+  "tests": 443,
+  "passed": 443,
+  "failures_or_skips": [],
+  "corruption_detected": 294,
+  "ready_before": 8,
+  "ready_by_run": [
+    24,
+    24,
+    24
+  ],
+  "stable_ready": 24,
+  "prior_conversions_valid": 28,
+  "mark_conversions_valid": 28,
+  "review": [
+    "CADJPY",
+    "GBPAUD",
+    "USDJPY",
+    "XAGUSD"
+  ],
+  "market_closed": [],
+  "other_blocks": [],
+  "samples": 1036,
+  "future_before_wait": 705,
+  "median_of_symbol_medians_ms": 1062.1849298477173,
+  "max_offset_ms": 2765.200614929199,
+  "matched_revisions": 4
+}
