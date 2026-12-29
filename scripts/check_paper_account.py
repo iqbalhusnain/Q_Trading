@@ -295,7 +295,10 @@ class Replay:
 
     def runtime_timing(self,day,previous):
         start,decision,execution=[instant(day[k]) for k in ("scheduled","decision","execution")]
-        require(start<=decision<=execution and day["scheduled"][:10]==day["date"] and (execution-start).total_seconds()<86400,
+        require(start<=decision<=execution and day["scheduled"][:10]==day["date"] and (
+                (execution-start).total_seconds()<86400 or
+                (day.get("offline") and day["risk_block"] and not day["intents"] and
+                 not any(q["candidates"] for q in day["opens"].values()))),
                 "runtime clock order")
         require(len(day["timing"])==len(day["intents"]),"timing cardinality")
         for sym,q in day["opens"].items():

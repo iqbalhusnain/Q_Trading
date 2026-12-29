@@ -176,7 +176,11 @@ class Runtime:
                 raise RecoveryRequired("previous session not completed")
             return "duplicate"
         t0,td,te = map(instant,(scheduled,decision,execution))
-        if not t0 <= td <= te or scheduled[:10]!=date or (te-t0).total_seconds()>=86400:
+        if self.run==INACTIVE:
+            started=self.c.execute("SELECT start_utc FROM runtime_control").fetchone()[0]
+            if not started or td<instant(started):
+                raise ValueError("pre-activation decision")
+        if not t0 <= td <= te or scheduled[:10]!=date or ((te-t0).total_seconds()>=86400 and not (offline and not ticks)):
             raise ValueError("invalid session timing")
         self.reconcile()
         if not references or not set(references)<=self.coord.instruments.keys():

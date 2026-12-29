@@ -2,6 +2,9 @@
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import os
+import uuid
+from pathlib import Path
 import sqlite3
 import time
 
@@ -40,8 +43,11 @@ def eligible(samples, clock, tested, now):
 def activate(root, samples, clock, tested, confirmation):
     if confirmation!="START SIMULATED OBSERVATION" or not eligible(samples,clock,tested,time.time()):
         raise PermissionError("activation blocked")
-    path=root/"paper.db"
+    target=root/"paper.db"
+    path=root/("initialization-"+uuid.uuid4().hex+".db")
     with writer(root/"activation"):
+        if any(Path(str(target)+ext).exists() for ext in ("","-wal","-shm","-journal")):
+            raise FileExistsError("existing account")
         with closing(sqlite3.connect(root/"feed.sqlite")) as cache:
             initialization(cache,path,samples[-1]["instruments"])
         folder=backup(path,root/"backups",INACTIVE)
@@ -60,7 +66,10 @@ def activate(root, samples, clock, tested, confirmation):
                 db.execute("INSERT INTO runtime_events(ts,kind,body) VALUES (?,'activation',?)",
                            (ts,encode(body)[0]))
                 db.execute("UPDATE runtime_control SET start_utc=?,mode='PAPER_ACTIVE'",(ts,))
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         validate(path,INACTIVE)
+        os.link(path,target)
+        path.unlink()
 
 
 def deliver(root, rt, report, api, offline=False, clock=time.time):
@@ -118,7 +127,7 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
             if any(str(date(k))==d and k!=t for k in upcoming):
                 return "mixed opening times require review"
             group=upcoming[t]
-            past=any(current[s]!=t for s in group)
+            past=all(current[s]!=t for s in group)
             blocked=[s for s in group if rows[s]["status"]!="READY"]
             if blocked and not past and clock()-t<300:
                 return "awaiting validation"
@@ -132,17 +141,15 @@ def deliver(root, rt, report, api, offline=False, clock=time.time):
                         raise ValueError("rollover during observation")
                     refs[s]=float(bar["open"])
             decision=stamp(clock())
-            ticks={s:quote(s) for s in group if s not in blocked and not past}
+            ticks={s:quote(s) for s in group if s not in blocked and current[s]==t}
+            if not past and clock()-t<300 and any(not v for v in ticks.values()):
+                return "awaiting executable quotes"
             execution=stamp(clock())
-            if past:
-                # No replay of old quotes. Suspend when the original time window is gone.
-                rt.event("disconnected",dict(missed_session=d))
-                rt.control("suspend")
-                return "unobserved session requires recovery"
             result=rt.opening(d,refs,ticks,scheduled=stamp(t),decision=decision,execution=execution,
-                              offline=offline or clock()-t>=300,invalid_fx=blocked)
+                              offline=offline or past or clock()-t>=300,invalid_fx=blocked)
             if result!="ok":
                 return result
             ack(group,d)
-            return "opened"
-
+            if not past:
+                return "opened"
+            offline=True

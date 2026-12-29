@@ -296,3 +296,12 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 
 ## 3F.2 and 3F.3 - journal checkpoint
 - Reproduced missed same-opening recovery. Five application tests passed including blocked-to-ready delivery and synthetic broker rollover through the financial consumer with restart. Multi-session outages and mixed same-date openings still require safety review.
+
+## 3F.4 - dashboard
+- Chromium at 1920x1080 passed both themes, ten views, exports and a 70-day ledger comparison. Fixed Windows harness cleanup of a held SQLite handle. Browser rerun completed successfully.
+
+## 3F.5 - controls and safety
+- Eight targeted tests passed including isolated mock activation, immutable start, pre-start rejection, crossing UTC midnight and no-fill catch-up. No actual prospective account created. Earlier full run passed 472 tests before five additional application cases were collected.
+
+## 3F.6 - deployment
+- Installed pinned dependencies using INSTALL.cmd in the dedicated 3.13 venv. pip check passed. Windows Time still stopped and CADJPY still awaiting a subsequent completed observation. Startup verification and final evidence pending.

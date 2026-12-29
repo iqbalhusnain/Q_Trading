@@ -73,3 +73,65 @@ def test_gate():
     assert not eligible(samples,False,True,4)
     next(r for r in rows if r["symbol"]=="CADJPY")["revision"]="REVIEW_REQUIRED"
     assert not eligible(samples,True,True,4)
+
+def test_isolated_activation(tmp_path):
+    from qtrading.paper.runtime.bridge import activate,stamp
+    from qtrading.paper.market_data.readiness import record,digest
+    from qtrading.paper.runtime.engine import INACTIVE
+    from qtrading.paper.recovery import validate
+    import time
+    now=time.time()
+    rows=[]
+    with closing(open_cache(tmp_path/"feed.sqlite")) as cache:
+        for k,history in seed(s.POINTS).items():
+            key=k+"|"+k
+            bars={int(instant(d+"T00:00:00Z").timestamp()):[o,max(o,c),min(o,c),c,spread]
+                  for d,o,c,spread in history}
+            with cache:
+                cache.executemany("INSERT INTO completed_d1 VALUES(?,?,?,?)",
+                    [(key,t,json.dumps(b),now) for t,b in bars.items()])
+            record(cache,key,bars,"mock")
+            record(cache,key,bars,"mock",digest(bars))
+            rows.append(dict(symbol=k,broker=k,status="READY",compatible=True,warm=True,
+                session_check="COMPLETE",revision_block=False,source_utc=now-8,
+                decision_fx="OK",mark_fx="OK",revision="APPROVED"))
+    samples=[dict(observed=stamp(now-i),status="CONNECTED",instruments=rows) for i in (3,2,1)]
+    with pytest.raises(PermissionError):
+        activate(tmp_path,samples,True,True,"")
+    activate(tmp_path,samples,True,True,"START SIMULATED OBSERVATION")
+    path=tmp_path/"paper.db"
+    assert validate(path,INACTIVE)["financial"]["fills"]==0
+    with closing(Runtime(path,prospective=True)) as rt:
+        assert not rt.check()
+        with pytest.raises(sqlite3.IntegrityError):
+            rt.c.execute("UPDATE runtime_control SET start_utc=NULL")
+        with pytest.raises(Exception,match="pre-activation|before activation"):
+            rt.opening(**frame(600)[0])
+
+def test_cross_utc(tmp_path):
+    path=tmp_path/"lab.db"
+    initialize(path,seed(CORE),"mock",synthetic=True)
+    with closing(Runtime(path)) as rt:
+        op,end=frame(600)
+        op["scheduled"]=op["date"]+"T23:59:59Z"
+        from datetime import timedelta
+        midnight=instant(op["scheduled"])+timedelta(seconds=1)
+        op.update(ticks={},decision=(midnight+timedelta(seconds=1)).isoformat(),
+                  execution=(midnight+timedelta(seconds=2)).isoformat())
+        end["confirmed"]=DATES[601]+"T23:00:00Z"
+        rt.opening(**op)
+        rt.completed(**end)
+        assert rt.reconcile()["financial"]["daily_valuations"]==1
+
+def test_offline_catchup(tmp_path):
+    path=tmp_path/"lab.db"
+    initialize(path,seed(CORE),"mock",synthetic=True)
+    with closing(Runtime(path)) as rt:
+        for i in range(600,603):
+            op,end=frame(i)
+            op.update(ticks={},decision=DATES[605]+"T00:00:01Z",execution=DATES[605]+"T00:00:02Z",offline=True)
+            end.update(confirmed=DATES[605]+"T00:00:03Z")
+            rt.opening(**op)
+            rt.completed(**end)
+        assert rt.reconcile()["financial"]["fills"]==0
+        assert snapshot(path)["missed"]
