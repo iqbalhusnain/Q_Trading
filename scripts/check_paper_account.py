@@ -150,7 +150,12 @@ class Replay:
                     market_observations="", fx_observations="")
         self.tables = {t: self.load(t, *k.split()) for t, k in keys.items()}
         run = self.match("account_runs", (), initial_equity_usd=100000.0)
-        self.historical = run["environment"] == "HISTORICAL_REPLAY"
+        self.runtime = self.run in ("runtime_lab","runtime_inactive")
+        if self.runtime:
+            require(run["environment"] == ("SYNTHETIC_TEST" if self.run=="runtime_lab" else "PROSPECTIVE_PAPER"),
+                    "runtime environment")
+            self.checkpoint = True
+        self.historical = run["environment"] == "HISTORICAL_REPLAY" or self.runtime
         if self.historical:
             require(run["strategy_version"] == "C_v1_frozen" and
                     run["research_protocol_version"] == "PAPER_TRADING_PROTOCOL_V1",
@@ -160,14 +165,15 @@ class Replay:
             "SELECT value FROM db_metadata WHERE key='environment'").fetchone()[0],
             "account_runs.environment mismatch")
         sessions = self.load("session_inputs", "bar")
-        if not sessions:
+        if not sessions and not self.runtime:
             raise Unverifiable("session_inputs missing: cannot reconstruct quotes, intents or daily valuations")
         self.symbols = {k[0] for k in self.tables["instruments"]}
         require(self.symbols, "instruments empty")
         for sym in self.symbols:
             self.match("instruments", (sym,), active=1, contract_multiplier=multiplier(sym),
                        currency=None, quote_currency=None)
-        previous = None
+        self.last_confirmation={}
+        previous = self.runtime_seed() if self.runtime else None
         for bar in range(len(sessions)):
             self.context = f"session_inputs bar {bar}"
             require((bar,) in sessions, f"missing session_inputs bar {bar}")
@@ -179,6 +185,8 @@ class Replay:
             for name in ("close_ts", "opens", "closes", extra, "decision_marks", "fx_sources", "intents"):
                 if name not in day:
                     raise Unverifiable(f"session_inputs bar {bar}: missing {name}")
+            if self.runtime:
+                self.runtime_timing(day,previous)
             if self.historical:
                 self.historical_session(day, previous, bar, row["trading_date"])
             else:
@@ -186,6 +194,15 @@ class Replay:
             self.execute(day, previous)
             self.mark(day)
             previous = day
+        if self.runtime:
+            for raw,checksum in self.conn.execute("SELECT raw,checksum FROM runtime_open"):
+                self.check("runtime_open checksum",hashlib.sha256(raw.encode()).hexdigest(),checksum)
+                day=json.loads(raw)
+                self.check("runtime_open bar",day["bar"],len(sessions))
+                self.runtime_timing(day,previous)
+                day["fx_closes"]=previous["fx_closes"]
+                self.decision(day,previous,day["date"])
+                self.execute(day,previous)
         if checkpoint and self.historical and ("partial_flip",) in self.tables["account_config"]:
             self.context = "partial_flip"
             day = json.loads(self.match("account_config", ("partial_flip",))["value_json"])
@@ -217,9 +234,63 @@ class Replay:
                     instruments=len(self.symbols), completed_parents=sum(p["state"] == "CLOSED"
                     for p in self.parents.values()), fills=len(self.fills), daily_valuations=len(self.daily),
                     position_marks=sum(d["n_positions"] for d in self.daily), open_positions=len(self.active),
-                    ending_equity_usd=self.daily[-1]["expected_equity_usd"],
-                    max_daily_equity_error_usd=max(d["error_usd"] for d in self.daily),
+                    ending_equity_usd=self.daily[-1]["expected_equity_usd"] if self.daily else self.cash,
+                    max_daily_equity_error_usd=max((d["error_usd"] for d in self.daily),default=0),
                     max_error_usd=self.max_error, status="PASS")
+
+    def runtime_seed(self):
+        raw,checksum=self.conn.execute("SELECT raw,checksum FROM runtime_seed WHERE id=1").fetchone()
+        self.check("runtime seed",hashlib.sha256(raw.encode()).hexdigest(),checksum)
+        info=json.loads(raw)
+        require(info["version"]==1 and info["max_age"]==300 and set(info["history"])==self.symbols,
+                "runtime configuration")
+        mode,paused,started=self.conn.execute("SELECT mode,paused,start_utc FROM runtime_control").fetchone()
+        require(started is None and paused in (0,1) and mode in (
+            ("DRY_RUN","RECOVERY_REQUIRED") if self.run=="runtime_lab" else ("PAPER_INACTIVE",)),
+            "activation locked")
+        if self.run=="runtime_inactive":
+            require(not self.conn.execute("SELECT 1 FROM session_inputs UNION ALL SELECT 1 FROM runtime_open").fetchone(),
+                    "inactive execution")
+        day=dict(closes={},fx_closes={},observed={})
+        for sym,bars in info["history"].items():
+            dates=[r[0] for r in bars]
+            require(len(dates)>=596 and dates==sorted(set(dates)),"warm-up dates")
+            self.local_dates[sym].extend(dates)
+            date,_,price,spread=bars[-1]
+            day["closes"][sym]=dict(bid=price,ask=price+spread)
+            day["observed"][sym]=date
+            day["fx_closes"][sym]=price
+        day["close_ts"]=max(day["observed"].values())+"T23:59:59Z"
+        return day
+
+    def runtime_timing(self,day,previous):
+        start,decision,execution=[instant(day[k]) for k in ("scheduled","decision","execution")]
+        require(start<=decision<=execution and day["scheduled"][:10]==day["date"]==day["execution"][:10],
+                "runtime clock order")
+        require(len(day["timing"])==len(day["intents"]),"timing cardinality")
+        for sym,q in day["opens"].items():
+            self.check("local opening index",q["bar"],len(self.local_dates[sym]))
+            require(day["date"]>self.local_dates[sym][-1],"repeated opening")
+        for a,t in zip(day["intents"],day["timing"]):
+            sym=a["symbol"]
+            q=day["opens"][sym]
+            eligible=[x for x in q["candidates"] if 0<x["bid"]<=x["ask"]<math.inf and
+                      start<=instant(x["source"])<=instant(x["seen"])<=execution and
+                      decision<=instant(x["seen"]) and (execution-instant(x["source"])).total_seconds()<=300]
+            require(eligible,"no observable quote")
+            tick=min(eligible,key=lambda x:instant(x["seen"]))
+            for k in ("bid","ask","seen"):
+                self.check("first executable "+k,q[k],tick[k])
+            self.check("source timestamp",q["quote_ts_utc"],tick["source"])
+            self.check("execution timestamp",q["ts_utc"],day["execution"])
+            confirmation,signal=self.last_confirmation.get(sym,(day["scheduled"],day["scheduled"]))
+            require(instant(confirmation)<=instant(signal)<=decision,"signal not yet known")
+            price=tick["ask" if a["side"]=="buy" else "bid"]
+            delta=price-q["open"]
+            self.check("runtime timing",t,dict(symbol=sym,action=a["action"],signal_observed=signal,
+                confirmed=confirmation,scheduled=day["scheduled"],decision=day["decision"],
+                first_quote=tick["seen"],executed=day["execution"],latency_seconds=(execution-start).total_seconds(),
+                reference=q["open"],price=price,difference=delta,slippage=delta*(1 if a["side"]=="buy" else -1)))
 
     def historical_session(self, day, prev, bar, date):
         """Rebuild each latest observable price from the sparse session journal."""
@@ -237,11 +308,21 @@ class Replay:
             self.local_dates[sym].append(date)
             buffers = self.local_buffers[sym]
             er, vol, signals, transitions = day["deltas"][sym]
-            for name, value in (("open", q["bid"]), ("close", day["closes"][sym]["bid"]),
+            for name, value in (("open", q["open"] if self.runtime else q["bid"]), ("close", day["closes"][sym]["bid"]),
                                 ("spread", q["spread"]), ("er", er), ("vol", vol)):
                 buffers[name].append(value)
             buffers["signals"].extend(signals)
             buffers["transition_history"].extend(transitions)
+            if self.runtime:
+                require(instant(day["signal_observed"])>=instant(day["confirmed"])>instant(day["close_ts"]),
+                        "runtime confirmation")
+                self.last_confirmation[sym]=day["confirmed"],day["signal_observed"]
+                price=day["closes"][sym]
+                require(0<price["bid"]<=price["ask"], "runtime close")
+                self.check("closing spread",price["ask"]-price["bid"],q["spread"])
+                closes[sym]={k:price[k] for k in ("bid","ask")}
+                observed[sym]=date
+                continue
             self.check(f"{sym}.ts_utc", q["ts_utc"], date + "T00:00:00Z")
             self.check(f"{sym}.quote_ts_utc", q["quote_ts_utc"], q["ts_utc"])
             require(instant(q["ts_utc"]) < instant(day["close_ts"]), "quote timestamp causality")
@@ -368,7 +449,10 @@ class Replay:
                     require(p["flip_execution_bar"] is None and p["entry_bar"] < bar < due, "invalid flip timing")
                     p.update(flip_execution_bar=bar, realized_reversal_pnl_usd=realized)
                 else:
-                    self.check("scheduled_exit_bar", bar, due)
+                    if self.runtime:
+                        require(bar >= due or a["reason"] == "missed_flip_exit","premature runtime exit")
+                    else:
+                        self.check("scheduled_exit_bar", bar, due)
                     if p["flip_execution_bar"] is not None:
                         p["momentum_pnl_usd"] = realized
                     p.update(state="CLOSED", final_status="CLOSED", exit_bar=bar, final_exit_bar=bar,
@@ -420,6 +504,9 @@ class Replay:
             self.confirm(a, oid, local, ts, px, qty, source, rate, realized, before, unreal)
         for s, (pid, _, _) in self.active.items():
             bar = len(self.local_dates[s]) - 1 if self.historical else day["bar"]
+            if self.runtime and (s not in day["opens"] or any(
+                    m["symbol"]==s and m.get("exit_due") for m in day["misses"])):
+                continue
             require(bar < self.parents[s, pid]["entry_bar"] + 20, f"{s} overdue parent")
         for a in intents:
             if a["action"] == "flip_close":

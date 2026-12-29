@@ -101,12 +101,10 @@ class LastMarket:
         return rates, sources, marks
 
 
-class HistoricalCoordinator(PortfolioCoordinator):
+class JournalCoordinator(PortfolioCoordinator):
     """Each session commits current scalar state and append-only buffer deltas together."""
 
     def __init__(self, account, symbols):
-        if account.environment != "HISTORICAL_REPLAY":
-            raise ValueError("historical account required")
         super().__init__(account, instruments=symbols)
         self.historical_sessions = True
 
@@ -136,7 +134,7 @@ class HistoricalCoordinator(PortfolioCoordinator):
             inst = self.instruments[s]
             before = len(inst.signals), len(inst.st.transition_history)
             op = audit["opens"][s]
-            result = self.on_completed_bar(s, dict(bar_index=op["bar"], date=date, open=op["bid"],
+            result = self.on_completed_bar(s, dict(bar_index=op["bar"], date=date, open=op["open"],
                 high=q["high"], low=q["low"], close=q["bid"], spread=op["spread"]))
             if result["status"] != "ok":
                 raise ValueError((s, date, result))
@@ -165,7 +163,7 @@ class HistoricalCoordinator(PortfolioCoordinator):
                 op = day["opens"][s]
                 er, vol, signals, transitions = day["deltas"][s]
                 inst.dates.append(date)
-                inst.open.append(op["bid"])
+                inst.open.append(op["open"])
                 inst.close.append(q["bid"])
                 inst.spread.append(op["spread"])
                 inst.er.append(math.nan if er is None else er)
@@ -185,3 +183,10 @@ class HistoricalCoordinator(PortfolioCoordinator):
 
     def finish(self):
         super().persist_strategy_states(manage_tx=False)
+
+
+class HistoricalCoordinator(JournalCoordinator):
+    def __init__(self, account, symbols):
+        if account.environment != "HISTORICAL_REPLAY":
+            raise ValueError("historical account required")
+        super().__init__(account, symbols)

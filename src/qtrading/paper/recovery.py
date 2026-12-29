@@ -106,17 +106,21 @@ def inspect(c, run, calendar):
     require(row["account_run_id"] == run and metadata["environment"] == env, "account identity")
     require(row["initial_equity_usd"] == 100000, "initial capital")
     historic = env == "HISTORICAL_REPLAY"
-    versions = ("C_v1_frozen", "PAPER_TRADING_PROTOCOL_V1") if historic else ("", "")
+    runtime = run in ("runtime_lab", "runtime_inactive")
+    if runtime:
+        require(env == ("SYNTHETIC_TEST" if run == "runtime_lab" else "PROSPECTIVE_PAPER"),
+                "runtime isolation")
+    versions = ("C_v1_frozen", "PAPER_TRADING_PROTOCOL_V1") if historic or runtime else ("", "")
     require((row["strategy_version"], row["research_protocol_version"]) == versions, "strategy/configuration")
-    require(historic or (env == "SYNTHETIC_TEST" and calendar is None), "wrong environment")
+    require(historic or runtime or (env == "SYNTHETIC_TEST" and calendar is None), "wrong environment")
     config = dict(c.execute("SELECT key,value_json FROM account_config"))
     state = json.loads(config["account_state"])
     count, last = c.execute("SELECT count(*),max(trading_date) FROM session_inputs").fetchone()
     partial = "partial_flip" in config
-    if count:
+    if count or runtime:
         result = Replay(c, run).verify(checkpoint=True)
         require(count == result["daily_valuations"], "session count")
-        if historic:
+        if historic or runtime:
             compact = any(json.loads(r[0]).get("journal") for r in c.execute("SELECT state_json FROM strategy_states"))
             if compact or partial or "recovery_checkpoint" in actual:
                 require("recovery_checkpoint" in actual and
