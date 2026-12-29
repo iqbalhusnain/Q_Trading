@@ -46,7 +46,7 @@ def conversion(row, sources):
     reason = src.get("session_check","NO_OBSERVATION")
     if not src.get("compatible"):
         reason = "NO_COMPATIBLE_SOURCE"
-    elif src.get("revisions"):
+    elif src.get("revisions") or src.get("revision_block") or src.get("revision") == "REVIEW_REQUIRED":
         reason = "DISPUTED_SOURCE"
     elif reason == "COMPLETE":
         price = src.get("_close",0)

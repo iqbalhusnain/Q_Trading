@@ -274,3 +274,7 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 ## 3D.1 verification complete
 - Engineering PASS. Terminal readiness BLOCKED at 24/28 pending four approvals. 443 full tests passed, no skips or failures, two dependency warnings. Targeted MT5 checks 35 passed. A separate production-path cold-cache probe rejected a missing Friday, passed with the actual session supplied and rejected the omission on refresh.
 - See MT5_READINESS_RESOLUTION.md and results/paper_trading_3d1. Do not start 3E.
+
+## 3E prerequisite - 27/28 stable
+- Approved GBPAUD, USDJPY and XAGUSD on a new private online copy after verifying original v3 decisions, matching fresh histories, recorded revisions, and zero regime/crossing changes. Existing files preserved. CADJPY has zero subsequent completed sessions and remains blocked.
+- Three real terminal checks each returned 27 READY. Windows Time stopped with host about 2.88 seconds behind. Disputed FX sources now block conversion. No account created from live observations.

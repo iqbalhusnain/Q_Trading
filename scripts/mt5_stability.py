@@ -3,7 +3,7 @@ import json
 import sqlite3
 import time
 from mt5_diagnostics import Adapter, POINTS, LOT_UNITS, Path, sys, closing, inspect, open_cache
-from mt5_revisions import write
+from mt5_revisions import write, OUT
 
 
 def run(folder, terminal, candidate):
@@ -34,6 +34,9 @@ def publish(folder):
         row["mapping"] = "EXACT" if row.get("broker")==row["symbol"] else "CHECK"
         row["stable"] = all(r["status"]=="READY" for r in group)
         row["reason"] = "OK" if row["stable"] else row["checks"]
+    if len(sys.argv)>4:
+        import mt5_revisions
+        mt5_revisions.OUT = Path(sys.argv[4])
     for name,columns in {
         "readiness_summary":"broker mapping compatible completed last source_utc age_seconds offset_ms initial_reason quote_status revision warm fx_source decision_fx mark_fx status stable reason",
         "session_completeness":"opening_ts opening last completed missing_weekdays session_check",
