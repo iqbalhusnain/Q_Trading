@@ -1,0 +1,36 @@
+{
+  "verification": {
+    "account_run_id": "run1",
+    "initial_equity_usd": 100000.0,
+    "instruments": 5,
+    "completed_parents": 12,
+    "fills": 26,
+    "daily_valuations": 860,
+    "position_marks": 240,
+    "open_positions": 0,
+    "ending_equity_usd": 98493.38390037818,
+    "max_daily_equity_error_usd": 0.0,
+    "max_error_usd": 1.8189894035458565e-12,
+    "status": "PASS"
+  },
+  "restart": {
+    "checkpoints": [
+      "open_position",
+      "flip_decision",
+      "shared_open_handover",
+      "multi_entry",
+      "mid_flip_between_legs"
+    ],
+    "duplicate_event_delivery": true,
+    "max_discrepancy_usd": 0.0,
+    "status": "PASS"
+  },
+  "errors": {
+    "max_daily_discrepancy_usd": 1.8189894035458565e-12,
+    "max_fill_discrepancy_usd": 0.0,
+    "max_restart_discrepancy_usd": 0.0,
+    "overall_max_discrepancy_usd": 1.8189894035458565e-12,
+    "status": "PASS",
+    "tolerance_usd": 1e-06
+  }
+}

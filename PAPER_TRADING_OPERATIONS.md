@@ -26,7 +26,7 @@ account identifier or password.
   A superseded opportunity expires. The initial witness is a baseline,
   not an instruction to enter a historical trade. Delivery acknowledgments
   follow the financial commit. The monitor may show them one poll later.
-* The account database paper.db is authoritative. Its runtime_open record
+* The account database paper.db is authoritative. Its runtime_open records
   and session_inputs determine the next step after an interruption.
   Reopening restores strategy state and holding counters. If the account
   committed before the monitor recorded its acknowledgment, redelivery
@@ -57,7 +57,7 @@ account identifier or password.
   console.log rotates locally. Logs, databases, restored copies and backups
   must stay outside Git.
 
-## Staggered openings and restart (3F.1)
+## Staggered openings and restart (3F.2)
 
 The first eligible group creates runtime_open. The first open time alone
 does not consume the date. Further disjoint instruments can join that
@@ -74,17 +74,26 @@ identities, remain untouched. The verifier checks each group's previous
 marks, causal FX, timing, allocation and remaining gross capacity in commit
 order. Unfilled cap rejections are reported as missed actions.
 
-Only the final completion transaction advances the participating strategies'
-local bars and posts the single daily valuation. A missing successor on a
-member of the current day prevents that close. Other eligible openings
-on that date may still join. The system does not start a new financial
-date on top of an unvalued predecessor. A prolonged gap across dates can
-therefore still cause missed opportunities. Never fill from a cached open
-to compensate.
+A confirmed predecessor advances its own strategy exactly once. At a
+staggered rollover the account freezes the preceding date's cash, realized
+P&L and holdings before the first next-date fill. Row 1 in runtime_open
+tracks the open date. Higher keys hold earlier unvalued dates, local
+confirmation times and completed-bar deltas. Restart reads both sets.
+The latest verified daily equity may lag the current fill ledger. Dates
+publish in order once every participant has confirmed its close. A later
+fill cannot change an earlier date's cash, positions or exposure.
+
+A still-forming metal candle does not block a new FX session. Decision
+marks and conversions use the most recent permitted confirmed observation
+available at decision time. Missing required FX, a missing local predecessor,
+invalid marks or disputed history must never be replaced by an opening
+reference or a future close. Investigate missing data and reconcile before
+resuming following a financial error. The execution window still expires
+on schedule. Never backdate a fill.
 
 If a console is running during an update, stop it gracefully before
-relaunching. The 3F.1 build is checked against the evidence manifest under
-results/paper_trading_3f1. Do not change that file to waive a failed gate.
+relaunching. The 3F.2 build is checked against the evidence manifest under
+results/paper_trading_3f2. Do not change that file to waive a failed gate.
 
 ## Gate and change control
 

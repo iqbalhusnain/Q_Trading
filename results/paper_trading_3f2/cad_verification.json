@@ -1,0 +1,44 @@
+{
+  "last": "2026-12-29",
+  "exact_reviewed_prefix": true,
+  "reviewed_count": 2096,
+  "decision": "REVIEW_REQUIRED",
+  "digest_match": true,
+  "downloads": {
+    "3f2b": {
+      "last": [
+        "2026-12-28",
+        "2026-12-29"
+      ],
+      "changed_overlap": [],
+      "only_one": [
+        "2020-04-12",
+        "2026-12-29"
+      ]
+    },
+    "3f2c": {
+      "last": [
+        "2026-12-29",
+        "2026-12-29"
+      ],
+      "changed_overlap": [],
+      "only_one": []
+    }
+  },
+  "changes": [
+    {
+      "symbol": "CADJPY",
+      "date": "2026-12-28",
+      "stable": true,
+      "matches_recorded_revision": true,
+      "subsequent": 1,
+      "subsequent_changes": 0,
+      "regime_changes": 0,
+      "crossing_changes": 0,
+      "latest_delta_z": -0.007262618077896743,
+      "latest_delta_er": -0.0007101988289728856,
+      "latest_delta_volatility": 4.006971314824423e-05,
+      "latest_regime_changed": false
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "carried_marks": 91,
+  "carried_fx_marks": 39,
+  "local_bars": 242039,
+  "flipped_parents": 163,
+  "account_run_id": "history_c",
+  "initial_equity_usd": 100000.0,
+  "instruments": 28,
+  "completed_parents": 439,
+  "fills": 1204,
+  "daily_valuations": 15912,
+  "position_marks": 8871,
+  "open_positions": 0,
+  "ending_equity_usd": 112109.61805902966,
+  "max_daily_equity_error_usd": 0.0,
+  "max_error_usd": 1.4551915228366852e-11,
+  "status": "PASS"
+}

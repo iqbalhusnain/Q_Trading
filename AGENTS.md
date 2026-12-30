@@ -98,3 +98,12 @@ when the installed console is in use. Preserve 3F evidence. The release
 fingerprint now uses results/paper_trading_3f1/acceptance_summary.json.
 Check FINAL_PAPER_TRADING_READINESS.md before any further operations.
 Do not clear revision or clock holds by editing the release record.
+
+## 3F.2 handoff
+The active release fingerprint uses results/paper_trading_3f2/acceptance_summary.json.
+Preserve earlier evidence. Keep instrument confirmation independent of
+portfolio valuation. Test consecutive polls without manually completing
+the preceding date, including rollover after an overdue exit. Restore both
+the current and deferred runtime_open records. Do not approve CADJPY without
+a subsequent completed session and digest-bound review. See the latest
+FINAL_PAPER_TRADING_READINESS.md and keep observation inactive.

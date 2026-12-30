@@ -1,0 +1,52 @@
+module,case,seconds,status
+tests.test_paper_history,test_union_inception_and_holidays,0.041,PASS
+tests.test_paper_history,test_causal_imputation_and_future_mutation,0.075,PASS
+tests.test_paper_history,test_missing_and_previous_available_fx,0.002,PASS
+tests.test_paper_history,test_duplicate_date_rejected,0.026,PASS
+tests.test_paper_history,test_local_holding_and_shared_order,16.452,PASS
+tests.test_paper_history,test_metal_and_independent_replay,0.784,PASS
+tests.test_paper_history,test_historical_corruption[sql0-dates mismatch],0.344,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE fills SET bar=bar+1 WHERE id=1-fills],0.280,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE position_marks SET instrument_obs_ts=ts_utc WHERE instrument_obs_ts<ts_utc-instrument_obs_ts],0.275,PASS
+tests.test_paper_history,test_historical_corruption[DELETE FROM daily_equity WHERE rowid=1-daily_equity],0.080,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE session_inputs SET inputs_json='{}' WHERE bar=610-checksum],0.268,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE fills SET multiplier=1 WHERE symbol='XAUUSD'-multiplier],0.284,PASS
+tests.test_paper_history,test_historical_corruption[UPDATE fills SET fx_source_ts='2099-01-01' WHERE symbol='USDJPY'-fx_source_ts],0.257,PASS
+tests.test_paper_recovery,test_corrupt[table],3.650,PASS
+tests.test_paper_recovery,test_corrupt[column],0.129,PASS
+tests.test_paper_recovery,test_corrupt[schema],0.231,PASS
+tests.test_paper_recovery,test_corrupt[foreign_key],0.133,PASS
+tests.test_paper_recovery,test_corrupt[identity],0.169,PASS
+tests.test_paper_recovery,test_corrupt[capital],0.136,PASS
+tests.test_paper_recovery,test_corrupt[strategy],0.113,PASS
+tests.test_paper_recovery,test_corrupt[missing_input],0.141,PASS
+tests.test_paper_recovery,test_corrupt[checksum],0.142,PASS
+tests.test_paper_recovery,test_corrupt[financial],0.320,PASS
+tests.test_paper_recovery,test_corrupt[state],0.272,PASS
+tests.test_paper_recovery,test_corrupt[marker],0.452,PASS
+tests.test_paper_recovery,test_corrupt[order],0.261,PASS
+tests.test_paper_recovery,test_corrupt[seal],0.211,PASS
+tests.test_paper_recovery,test_corrupt[header],0.068,PASS
+tests.test_paper_recovery,test_corrupt[truncate],0.077,PASS
+tests.test_paper_recovery,test_corrupt[page],0.091,PASS
+tests.test_paper_recovery,test_corrupt[wal],0.062,PASS
+tests.test_paper_recovery,test_resume_missing,0.026,PASS
+tests.test_paper_recovery,test_changed_input,0.259,PASS
+tests.test_paper_recovery,test_backup_empty,0.305,PASS
+tests.test_paper_recovery,test_backup_reject[corrupted],0.380,PASS
+tests.test_paper_recovery,test_backup_reject[incomplete],0.397,PASS
+tests.test_paper_recovery,test_backup_reject[incompatible],0.443,PASS
+tests.test_paper_recovery,test_backup_reject[overwrite],0.408,PASS
+tests.test_paper_recovery,test_backup_pending,5.709,PASS
+tests.test_paper_recovery,test_backup_partial,7.115,PASS
+tests.test_paper_recovery,test_backup_retention,1.151,PASS
+tests.test_paper_recovery,test_backup_active,4.710,PASS
+tests.test_paper_recovery,test_writer_process,4.706,PASS
+tests.test_paper_recovery,test_writer_renewal,0.289,PASS
+tests.test_paper_recovery,test_writer_lost,0.308,PASS
+tests.test_paper_recovery,test_missing_momentum_sleeve,0.678,PASS
+tests.test_paper_recovery,test_partial_quarantine[missing],8.555,PASS
+tests.test_paper_recovery,test_partial_quarantine[allocation],8.423,PASS
+tests.test_paper_state_recovery,test_restart_before_entry,2.942,PASS
+tests.test_paper_state_recovery,test_restart_after_exit_before_next_entry,2.535,PASS
+tests.test_paper_state_recovery,test_state_is_json_serializable,2.214,PASS

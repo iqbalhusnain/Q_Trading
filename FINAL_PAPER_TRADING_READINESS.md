@@ -1,4 +1,104 @@
-# Strategy C | 3F.1 readiness review
+# Strategy C | 3F.2 consecutive-session readiness
+
+**Operational readiness BLOCKED. Prospective observation INACTIVE.**
+This section supersedes earlier readiness results. No system clock changes,
+broker orders, startup registration or activation were performed.
+
+## 30 December 2026, latest operational check
+
+Engineering PASS. The installed interpreter verified the release fingerprint.
+The running console still needs a graceful restart to load this build.
+The three connected monitor polls at 01:11:12, 01:13:15 and 01:15:08 UTC
+returned **14/28, 14/28 and 5/28**. Only EURUSD, GBPJPY, GBPUSD and
+USDJPY stayed ready throughout. See [all instruments](results/paper_trading_3f2/instrument_status.csv)
+and [individual checks](results/paper_trading_3f2/readiness_observations.csv).
+
+* Windows Time remained disabled and stopped. The median offset was
+  +3.604317 seconds. Administrator synchronization is still needed.
+  CHFJPY, EURJPY, GBPAUD, USDCHF and XAGUSD failed the final quote check.
+* The first two fresh CADJPY downloads ended on different sessions.
+  Their common observations matched. Two further downloads with a longer
+  lookback matched each other, all 2,096 retained observations and the
+  completed December 29 successor. On the original history plus successor,
+  the revised December 28 close changed the latest z-score by -0.007263,
+  efficiency by -0.000710 and volatility by +0.00004007. No regime or
+  crossing changed. The [stability check](results/paper_trading_3f2/cad_verification.json)
+  passed. The exact pending digest requires explicit operator approval
+  under MT5_REVISION_POLICY.md. No candidate was approved or promoted.
+* The working feed flagged [17 additional December 29 revisions](results/paper_trading_3f2/disputed_fields.csv).
+  Preserve the original cache and investigate each on independent copies.
+  These are observed discrepancies, with cause and resolution unconfirmed.
+  Disputed USDCAD and NZDUSD blocked conversions on AUDCAD, AUDNZD, EURNZD,
+  GBPNZD, NZDCAD and USDCAD itself. Require fresh stable checks and
+  digest-bound decisions before operational use.
+
+The [full suite](results/paper_trading_3f2/full_suite.csv) passed 509 cases
+in 1029.42 seconds with two dependency deprecation warnings. After collection,
+four additional cases and the overnight follow-up were covered by the
+[final focused run](results/paper_trading_3f2/runtime_application_tests.csv),
+70 passed including 33 staggered cases. There were 513 distinct pytest cases
+across both runs. All 294 corruption cases and 52 browser checks passed.
+The retained historical ledger reconciled 439 parents, 163 flips, 1,204
+fills and 15,912 valuations, ending at USD 112,109.61805902966. Daily error
+was zero. Maximum component discrepancy was USD 1.46e-11. The synthetic
+demo matched its restart exactly. See the [release record](results/paper_trading_3f2/acceptance_summary.json).
+
+## 29 December 2026, earlier connected monitor
+
+| UTC | Ready | Remaining blockers |
+| --- | ---: | --- |
+| 16:42:20 | 20/28 | CADJPY review and seven future quotes |
+| 16:44:22 | 26/28 | CADJPY review and XAUUSD future quote |
+| 16:46:29 | 22/28 | CADJPY review and future quotes on EURCHF, EURNZD, GBPCHF, GBPJPY and GBPUSD |
+
+15 instruments stayed ready. The installed console supplied the read-only
+observations. The financial repair ran on isolated fixtures. See the
+[per-symbol table](results/paper_trading_3f2/dec29_instrument_status.csv) and
+[all three polls](results/paper_trading_3f2/dec29_readiness_observations.csv).
+CADJPY also had an initially future tick in the last two polls.
+
+Windows Time was disabled, stopped and configured for NoSync. Three samples
+against time.windows.com showed a median local lag of **3.353394 seconds**.
+Follow the administrator procedure below, remeasure and verify the source.
+Do not loosen causal checks. The lag is consistent with future-tick failures.
+The samples cannot establish the accuracy of every broker timestamp.
+
+Two fresh downloads in separate caches matched the reviewed CADJPY candidate
+and its pending digest. December 28 was still the last completed D1 candle.
+Neither regime nor eligible crossings changed. [Revision evidence](results/paper_trading_3f2/dec29_cad_verification.json)
+shows zero later completed sessions. Repeat the independent comparison
+after another D1 completion and require digest-bound review. Nothing was
+approved. Require three new fully ready observations after those repairs.
+
+## Consecutive sessions
+
+The baseline consumed the EURUSD window while waiting for XAUUSD.
+Manual portfolio completion in the old helper concealed the failing path.
+The [two-poll reproduction](results/paper_trading_3f2/before_after.csv)
+now executes EURUSD and XAUUSD once each. Two previous assertions required
+waiting for the metal. Both now require an opening and still check that
+daily valuation has not advanced prematurely.
+
+Each confirmed local predecessor advances that instrument's strategy.
+The runtime saves prior holdings and cash before next-date fills. The verifier
+rebuilds that boundary from earlier transactions and independently selects
+decision marks and FX by local confirmation time. Later closes cannot inform
+earlier decisions. Four consecutive sessions had identical fill identities,
+terms and daily balances across restarts with zero discrepancy in the
+[ledger comparison](results/paper_trading_3f2/opening_reconciliation.csv).
+
+An additional overnight test exposed an overdue liquidation committed
+after the bridge read its journal. The verifier detected expected cash
+99923.07117413 versus stored boundary cash 99846.14234826001 when the
+journal omitted the exit. Rereading the authoritative journal at rollover
+preserves that exit through restart and final valuation.
+
+Restart a running installation gracefully with STOP_PAPER_TRADING.cmd,
+then double-click START_PAPER_TRADING.cmd and check http://127.0.0.1:8765.
+Keep the console inactive. No prospective launch is authorized.
+
+## Earlier 3F.1 review
+
 
 The 3F.1 review supersedes the 3F counts below. **Operational status
 remains BLOCKED. Prospective observation is INACTIVE.** The three connected

@@ -1,0 +1,22 @@
+{
+  "last": "2026-12-28",
+  "exact_candidate": true,
+  "decision": "REVIEW_REQUIRED",
+  "digest_match": true,
+  "changes": [
+    {
+      "symbol": "CADJPY",
+      "date": "2026-12-28",
+      "stable": true,
+      "matches_recorded_revision": true,
+      "subsequent": 0,
+      "subsequent_changes": 0,
+      "regime_changes": 0,
+      "crossing_changes": 0,
+      "latest_delta_z": 0.17841625288683982,
+      "latest_delta_er": 0.005259419213267806,
+      "latest_delta_volatility": 2.0625316037532326e-05,
+      "latest_regime_changed": false
+    }
+  ]
+}

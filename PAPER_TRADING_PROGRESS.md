@@ -346,3 +346,8 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 - Reproduced a stale journal read when an overdue EURUSD liquidation committed just before another symbol rolled. The independent verifier rejected the boundary cash mismatch. Reloading the committed journal preserved the exit and the next valuation through restart.
 - Full suite 509 passed in 1029.42 s with two dependency deprecation warnings. After collection, added four more regression cases and the overdue-exit fix. Final overlapping runtime, application and staggered run passed 70 in 266.17 s including 33 staggered cases. 513 distinct pytest cases overall. Browser 52 passed and all 294 corruption cases passed.
 - Fresh portfolio demo and restart confirmed 5 instruments, 12 completed parents, 26 fills, 860 daily valuations, 240 marks and USD 98493.38390037818 ending equity. Maximum independent component error USD 1.82e-12. No restart discrepancy.
+
+## 3F.2 release check - 30 December 2026
+- Installed release fingerprint matched. Engineering PASS, operational BLOCKED, observation INACTIVE. Connected polls 14/28, 14/28, 5/28. Windows Time still stopped and disabled. Median offset +3.604317 s.
+- CADJPY December 29 completed. After the first downloads spanned rollover, two expanded retrievals matched the entire pending prefix and successor with zero regime or crossing changes. Explicit operator decision pending. The monitor also flagged 17 newly disputed December 29 candles. No approvals or cache replacements performed.
+- See FINAL_PAPER_TRADING_READINESS.md and results/paper_trading_3f2. Require clock recovery, revision reviews and three stable 28/28 polls. Keep the installed console under operator control and require graceful restart to load the repair.
