@@ -341,3 +341,8 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 - Persisted unvalued date boundaries, local confirmations and strategy deltas separately from later opening batches. The independent verifier uses the latest close available at each decision and checks boundary balances before applying later fills.
 - 32 focused tests passed. Four consecutive synthetic sessions with and without restarts matched across all eight polls, zero discrepancy. Independent historical ledger check returned 439 parents, 1204 fills, 15912 daily rows and zero daily error. Full regression and release checks in progress.
 - Connected polls 20/28, 26/28, 22/28. NoSync, disabled and stopped, median +3.353394 seconds. CADJPY still awaits a later completed session. Keep observation inactive.
+
+## 3F.2 overnight boundary follow-up
+- Reproduced a stale journal read when an overdue EURUSD liquidation committed just before another symbol rolled. The independent verifier rejected the boundary cash mismatch. Reloading the committed journal preserved the exit and the next valuation through restart.
+- Full suite 509 passed in 1029.42 s with two dependency deprecation warnings. After collection, added four more regression cases and the overdue-exit fix. Final overlapping runtime, application and staggered run passed 70 in 266.17 s including 33 staggered cases. 513 distinct pytest cases overall. Browser 52 passed and all 294 corruption cases passed.
+- Fresh portfolio demo and restart confirmed 5 instruments, 12 completed parents, 26 fills, 860 daily valuations, 240 marks and USD 98493.38390037818 ending equity. Maximum independent component error USD 1.82e-12. No restart discrepancy.

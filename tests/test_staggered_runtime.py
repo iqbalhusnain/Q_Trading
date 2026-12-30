@@ -464,3 +464,30 @@ def test_corrupt_deferred_boundary(tape):
     tape.rt.c.execute("UPDATE runtime_open SET raw=?,checksum=? WHERE id>1",encode(day))
     with pytest.raises(ValueError,match="boundary cash"):
         tape.result()
+
+
+def test_overnight_overdue_exit_before_next_boundary(tmp_path,monkeypatch):
+    a=Tape(tmp_path,monkeypatch,{"EURUSD":("EURUSD",0),"XAUUSD":("EURUSD",0)})
+    try:
+        for i in range(601,621):
+            for k in a.tracks:
+                a.advance(k,i)
+            assert a.poll()=="opened"
+        a.advance("XAUUSD",621)
+        assert a.poll()=="opened"
+        a.advance("EURUSD",621,1,status="STALE_QUOTE",delay=310)
+        assert a.poll()=="opened"
+        # First good EURUSD tick is still in its prior local session,
+        # concurrent with the next metal opening.
+        a.rows["EURUSD"]["status"]="READY"
+        a.advance("XAUUSD",622)
+        assert a.poll()=="opened"
+        a.restart()
+        assert a.result()["open_positions"]==0
+        assert a.result()["completed_parents"]==2
+        a.advance("EURUSD",622,1)
+        assert a.poll()=="opened"
+        assert a.result()["daily_valuations"]==22
+        assert a.result()["max_error_usd"]<=1e-6
+    finally:
+        a.rt.close()

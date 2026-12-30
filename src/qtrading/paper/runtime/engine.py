@@ -115,7 +115,8 @@ class Runtime:
             self.coord = JournalCoordinator(self.acct,sorted(seed))
             self.market = LastMarket()
             warm(self.coord,seed,self.market)
-            self.index = self.coord.restore_history(self.market,self.deferred())+len(self.deferred())
+            deferred = self.deferred()
+            self.index = self.coord.restore_history(self.market,deferred)+len(deferred)
             self.event("restart",dict(sessions=self.index))
         except Exception:
             self.acct.close()
@@ -178,6 +179,13 @@ class Runtime:
         """Freeze once before later fills. Publish valuations in calendar order."""
         self.check()
         self.reconcile()
+        # An overdue liquidation can commit between the monitor's initial
+        # read and rollover. Freeze the authoritative post-liquidation journal.
+        key=day["bar"]+2 if "boundary" in day else 1
+        row=self.c.execute("SELECT raw FROM runtime_open WHERE id=?",(key,)).fetchone()
+        if not row or (current:=json.loads(row[0]))["date"]!=day["date"]:
+            raise RecoveryRequired("stale rollover")
+        day=current
         d=day["date"]
         if instant(when)<=max(instant(day["close_ts"]),instant((day.get("followups") or [day])[-1]["execution"])):
             raise ValueError("unconfirmed close")
