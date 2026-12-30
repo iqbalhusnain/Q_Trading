@@ -1,0 +1,28 @@
+{
+  "kind": "daytime only",
+  "first_sample": "2026-12-30T07:18:26.492731+00:00",
+  "last_sample": "2026-12-30T08:14:27.287610+00:00",
+  "samples": 12,
+  "max_sample_gap_s": 309.4434087276459,
+  "clock_failed": 2,
+  "disconnected": 0,
+  "validation_max_s": 0.47920846939086914,
+  "validation_mean_s": 0.0477203776439031,
+  "anomalies": {
+    "EURNZD FUTURE_QUOTE": 2,
+    "GBPUSD FUTURE_QUOTE": 1,
+    "EURCHF FUTURE_QUOTE": 1,
+    "NZDJPY FUTURE_QUOTE": 1,
+    "XAUUSD FUTURE_QUOTE": 1,
+    "EURAUD FUTURE_QUOTE": 1,
+    "EURUSD FUTURE_QUOTE": 2,
+    "GBPCHF FUTURE_QUOTE": 2,
+    "NZDCHF FUTURE_QUOTE": 1,
+    "AUDCHF FUTURE_QUOTE": 1
+  },
+  "symbols": 28,
+  "transitions": 0,
+  "revisions": 0,
+  "overlap": 58688,
+  "overlap_changes": 0
+}

@@ -1,0 +1,45 @@
+{
+  "scope": "3F.4 pre-overnight rehearsal only",
+  "activation": false,
+  "operator_decisions_applied": 0,
+  "recorder_started": false,
+  "new_retrievals": 2,
+  "matching_candidate_bars_per_retrieval": 58716,
+  "verified_bindings": 18,
+  "synthetic_readiness": {
+    "partial": 27,
+    "three_polls": [
+      28,
+      28,
+      28
+    ],
+    "after_spread_dispute": 25
+  },
+  "synthetic_account": {
+    "parents": 6,
+    "flips": 3,
+    "fills": 18,
+    "marks": 122,
+    "instruments": 28,
+    "days": 70,
+    "ending_equity_usd": 100102.26315826939,
+    "independent_max_error_usd": 0.0,
+    "display_max_error": 0.0
+  },
+  "offline_transition": {
+    "symbols": 28,
+    "confirmation_processing_sum_s": 1.9728844999990542,
+    "slowest_symbol_s": 0.10816279999926337,
+    "artificial_gap_flags": 28
+  },
+  "dashboard": {
+    "PASS": 52
+  },
+  "distinct_pytest_passes": 604,
+  "excluded": [
+    "test_application.test_isolated_activation",
+    "test_paper_runtime.test_initialization"
+  ],
+  "genuine_rollover": "PENDING",
+  "operational": "BLOCKED"
+}

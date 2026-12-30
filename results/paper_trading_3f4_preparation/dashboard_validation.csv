@@ -1,0 +1,53 @@
+case,status
+synthetic only,PASS
+startup,PASS
+duplicate startup,PASS
+missing token,PASS
+foreign origin,PASS
+blocked activation,PASS
+replay rejected,PASS
+pause,PASS
+resume,PASS
+verify,PASS
+backup,PASS
+verify_backups,PASS
+restore,PASS
+copy independently reconciled,PASS
+entry regime links,PASS
+parent legs,PASS
+backup inventory verified,PASS
+no real actions,PASS
+dark,PASS
+light,PASS
+equity display,PASS
+return display,PASS
+daily change display,PASS
+gross exposure display,PASS
+cash display,PASS
+Starting capital,PASS
+Realized P&L,PASS
+Unrealized P&L,PASS
+Max drawdown,PASS
+Capacity,PASS
+view 0,PASS
+view 1,PASS
+view 2,PASS
+view 3,PASS
+view 4,PASS
+filter,PASS
+csv,PASS
+xlsx,PASS
+view 5,PASS
+expectancy,PASS
+win rate,PASS
+profit factor,PASS
+reversal contribution,PASS
+momentum contribution,PASS
+view 6,PASS
+view 7,PASS
+view 8,PASS
+view 9,PASS
+browser errors,PASS
+daily count,PASS
+daily values,PASS
+shutdown,PASS

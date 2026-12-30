@@ -1,0 +1,25 @@
+{
+  "observed": "2026-12-30 13:18 PKT",
+  "running": true,
+  "start": "Automatic",
+  "source": "time.windows.com",
+  "leap": 0,
+  "stratum": 5,
+  "last_good": "2026-12-30 10:12:50 PKT",
+  "last_error": 2,
+  "state": "Sync",
+  "app_gate": true,
+  "offsets_seconds": [
+    0.1447177,
+    0.1493319,
+    0.1442521,
+    0.1390618,
+    0.1508678,
+    0.148946,
+    0.1468159,
+    0.1507638,
+    0.1423689,
+    0.1475749
+  ],
+  "median_seconds": 0.1471954
+}
