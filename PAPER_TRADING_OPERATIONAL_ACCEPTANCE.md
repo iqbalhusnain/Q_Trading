@@ -91,3 +91,89 @@ seven more cases, 206 distinct passes, two dependency deprecation warnings.
 No production files changed. Full research and repository runs were not
 repeated. Prior [historical reconciliation](results/paper_trading_3f3/history_verification.json)
 remains unchanged at 439 parents, 1204 fills and zero daily equity discrepancy.
+
+## 3F.4 offline rehearsal | December 30, 2026, Pakistan time
+
+**Not live readiness.** No actual authorization, working cache migration,
+prospective account or activation. The operator started the validation
+recorder at 12:18. Do not start another. Follow the
+[monitoring checklist and review worksheet](PAPER_MONITORING_CHECKLIST.md).
+
+The first three JSONL writes at 12:18:26, 12:23:31 and 12:28:36 were
+connected with all 28 prior D1 checks FINALIZED each time. File sizes
+26,782, 53,587 and 80,340 bytes. Raw quote readiness was 27, 27 and 28.
+EURNZD then GBPUSD had a future tick. The recorder samples raw ticks,
+without the monitor's bounded revalidation. Clock flags were false, true,
+true. These samples precede the actual rollover and do not establish
+execution timing. At this checkpoint the recorder was expected to cover
+05:00 PKT December 31 if uninterrupted. Do not rely on that estimate to
+decide whether a candle is complete.
+
+Windows Time was running automatic, leap 0, stratum 5 and state Sync,
+with a last good synchronization at 10:12:50 PKT. At 12:28 the latest
+attempt still reported error 2 (stale data), despite a passing console
+function and median +120.1421 ms over five reference requests. The peer
+reported poll interval 17 out of range. Event 158 concerned the virtualization
+provider and does not establish an NTP outage. Direct stripchart responses
+cannot diagnose the service path. Keep the service under review. Use the
+elevated resync and query steps above. No Windows settings changed.
+
+### Isolated promotion and gate checks
+
+- Recomputed all 18 candidate bindings and prior approvals. The original
+  tables, review manifest hash, candidate fingerprint and private decision
+  worksheet matched. No new approvals. Keep the 17 December 29 rows pending
+  subsequent completion. CADJPY has December 29 corroboration.
+- Replayed archived D1, minute and quote evidence without a terminal
+  connection. On a private clone a lab-only table prevented production
+  cache opening. SQLite TEMP decisions shadowed the real pending rows only
+  for the rehearsal connection. Wrong digests failed. With XAUUSD withheld,
+  readiness was 27/28. Rebuilding the simulated overlay after reopening and
+  checking all decisions produced three 28/28 reports. The production
+  eligible() function passed at the simulated receipt time with clock and
+  build true. Clock false, unqualified build and expired evidence failed.
+  A test-only USDCAD spread change caused a dispute and blocked AUDCAD and
+  NZDCAD conversions, leaving 25/28. No historical production record changed.
+- Separate workers exited abruptly after nine mock decisions and just before
+  publishing a completed staging marker. The previous selection survived
+  both. Retrying and rolling back the isolated marker succeeded. This tests
+  the staged selection pattern, not a production directory swap. No temporary
+  approval became a persistent operator record.
+- The separate synthetic warm-up used 58,716 local observations, USD 100,000,
+  no fills or open positions. Backup and restoration matched independent
+  verification. A competing writer correctly raised RecoveryRequired. The
+  first harness expected a lower-level exception. A focused rerun checked
+  the actual exception and restored balances.
+
+### Runtime and dashboard
+
+The 70-session synthetic runtime completed four parents, one flip and ten
+fills across 28 instruments, with 81 marks, no open positions, ending equity
+USD 99,979.79199888985 and zero maximum independent error. The mid-run
+backup, restore, restart and duplicate checks passed. A separate console
+fixture showed two pending instruments and zero positions after bar 600,
+then zero pending and two positions after 601. Both reconciled exactly.
+
+80 focused tests passed with two dependency warnings. The non-synthetic
+initialization test was deliberately excluded and the long end-to-end case
+was run directly instead. 52 isolated browser checks passed including
+ten views, financial comparisons, pause/resume, backup, restore and shutdown.
+Synthetic emergency suspension, exposure cap and forced interruption were
+covered by focused tests. Startup 6.07 s, browser load 0.63 s, state request
+0.105 s, reported memory 194.9 MiB. No confirmed dashboard blocker. Last
+sync describes a connected poll. Check individual symbols separately.
+The dashboard does not supervise the standalone recorder.
+
+### After the observed rollover
+
+1. Retain coverage past the last actual successor, then inspect the complete
+   sample sequence and consistent diagnostic snapshots. Check per-symbol
+   ordering, first valid post-validation quotes, elapsed time, duplicate
+   finalizations, unresolved holds and repeat stability.
+2. Recheck Windows service health and the application gate. Revalidate all
+   18 bindings and ten controls against two fresh downloads after the
+   recorder is finished. Preserve the reviewed prefixes and report changes.
+3. Obtain explicit individual decisions before any staged promotion. Follow
+   the rollback procedure in the resolution report. Verify three fresh
+   production observations, independent reconciliation and recovery gates.
+   Stop before activation even if the operational gate passes.

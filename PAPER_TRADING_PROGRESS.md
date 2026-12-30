@@ -370,3 +370,6 @@ Private review.json and read-only verification completed for 18 changes and 10 c
 
 ## 3F.4 verified checkpoint | December 30
 206 distinct focused passes after temporary storage retry (q3f4-retry.xml and q3f4-binding.xml). Installed build unchanged. All tasks stopped. Private review.json unchanged on recheck. No approved changes. Retain original, candidate and all diagnostic files. Next steps require operator decisions, Windows synchronization, actual rollover and post-promotion gates. Read PAPER_TRADING_OPERATIONAL_ACCEPTANCE.md and MT5_REVISION_RESOLUTION_REPORT.md. Never initialize or activate as part of this review.
+
+## 3F.4 operator recorder running | December 30, 2026
+Operator started validation at 12:18 PKT. Do not restart, duplicate or connect another MT5 reader while it runs. First three samples connected, 28 prior candles finalized. Clock gate passed on recheck but stale Windows resync error needs follow-up. Read PAPER_TRADING_OPERATIONAL_ACCEPTANCE.md and PAPER_MONITORING_CHECKLIST.md. Synthetic decision overlay only, 27/28 partial, three offline 28/28, injected dispute 25/28. 80 focused tests, 52 browser checks, synthetic 70 days and zero error. No production approvals or prospective account. Next verify genuine rollover before proceeding to individual review.
