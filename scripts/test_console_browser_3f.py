@@ -17,7 +17,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/"src"),str(ROOT/"scripts")]
 from scripts.check_paper_account import verify
 
 PORT=int(os.environ.get("PAPER_LAB_PORT","8765"))
-OUT=ROOT/"results"/("paper_trading_3f2" if PORT!=8765 else "paper_trading_3f")
+OUT=ROOT/"results"/("paper_trading_3f3" if PORT!=8765 else "paper_trading_3f")
 URL=f"http://127.0.0.1:{PORT}"
 checks=[]
 def check(case,ok):

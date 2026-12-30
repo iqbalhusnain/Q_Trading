@@ -1,0 +1,7 @@
+case,before,after
+test_stale_after_successor,accepted stale predecessor,PENDING_VALIDATION
+test_rollover_between_calls,accepted single view,PENDING_VALIDATION
+test_historical_conflict_on_repeat,accepted single view,PENDING_VALIDATION
+test_pre_successor_tick,READY,PRE_SESSION_QUOTE
+test_full_audit_is_idempotent,three additional writes on repeat in initial repair,zero additional writes
+test_disputed_status_even_without_decision,UNDISPUTED label despite revision block,DISPUTED and blocked

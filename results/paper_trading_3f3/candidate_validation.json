@@ -1,0 +1,38 @@
+{
+  "checks": [
+    {
+      "kind": "cold",
+      "retrieval": 1,
+      "finalized": 28,
+      "duration_sum_s": 7.81774377822876,
+      "median_s": 0.2751734256744385,
+      "maximum_s": 0.40282249450683594
+    },
+    {
+      "kind": "cold",
+      "retrieval": 2,
+      "finalized": 28,
+      "duration_sum_s": 7.452462673187256,
+      "median_s": 0.25921905040740967,
+      "maximum_s": 0.3553445339202881
+    },
+    {
+      "kind": "incremental",
+      "retrieval": 1,
+      "finalized": 28,
+      "duration_sum_s": 1.345475196838379,
+      "median_s": 0.04769277572631836,
+      "maximum_s": 0.06401991844177246
+    },
+    {
+      "kind": "incremental",
+      "retrieval": 2,
+      "finalized": 28,
+      "duration_sum_s": 1.3845205307006836,
+      "median_s": 0.046132683753967285,
+      "maximum_s": 0.08022546768188477
+    }
+  ],
+  "pending": 18,
+  "retained_approvals": 3
+}

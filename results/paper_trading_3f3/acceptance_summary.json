@@ -1,0 +1,43 @@
+{
+  "build": "553ff3c11e28e00e68eddb271b601490c271916565d5b7317d28590b8fb9375b",
+  "engineering": "PASS",
+  "operational": "BLOCKED",
+  "data_integrity": "BLOCKED",
+  "observation": "INACTIVE",
+  "tests": 551,
+  "passed": 551,
+  "duration_seconds": 910.893,
+  "targeted": 75,
+  "targeted_failed": 0,
+  "distinct_cases": 553,
+  "corruption": 294,
+  "corruption_failed": 0,
+  "browser": 52,
+  "browser_failed": 0,
+  "ready_counts": [
+    10,
+    10,
+    10
+  ],
+  "clock_ok": false,
+  "blocked": {
+    "AUDCAD": "DISPUTED",
+    "AUDCHF": "DISPUTED",
+    "AUDJPY": "DISPUTED",
+    "AUDNZD": "DISPUTED",
+    "CADCHF": "DISPUTED",
+    "CADJPY": "REVIEW_REQUIRED",
+    "EURAUD": "DISPUTED",
+    "EURCHF": "DISPUTED",
+    "EURGBP": "DISPUTED",
+    "EURNZD": "DISPUTED",
+    "GBPCHF": "DISPUTED",
+    "GBPNZD": "DISPUTED",
+    "NZDCAD": "DISPUTED",
+    "NZDCHF": "DISPUTED",
+    "NZDJPY": "DISPUTED",
+    "NZDUSD": "DISPUTED",
+    "USDCAD": "DISPUTED",
+    "XAUUSD": "DISPUTED"
+  }
+}

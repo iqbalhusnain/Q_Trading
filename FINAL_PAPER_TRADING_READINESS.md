@@ -1,4 +1,48 @@
-# Strategy C | 3F.2 consecutive-session readiness
+# Strategy C | 3F.3 revision investigation
+
+**Engineering PASS. Data integrity BLOCKED. Operational readiness BLOCKED.
+Prospective observation INACTIVE.** This section supersedes prior assessments.
+
+The acquisition defect is confirmed. The 17 December 29 closes all matched
+one earlier market snapshot over a 229 ms interval. No unaffected controls
+matched. Both the terminal and the broker could be involved in delivering
+stale data. Exact upstream attribution remains unresolved. A successor alone
+no longer finalizes the latest D1. The new cross-check held all 17 stale
+replays and finalized all 11 controls. AUDNZD changed trend class without
+changing an eligible signal. No revision was approved.
+
+Three consecutive installed-environment checks on December 30 at 02:06:20,
+02:07:50 and 02:09:23 UTC gave **10/28 each**. The production dry-run
+monitor used the logged-in terminal on an isolated online backup. It did
+not replace the live working cache or start a second financial writer.
+All 28 mappings, contracts, session checks, indicator warm-ups and quotes
+passed in all three polls. 22 passed both FX checks. The 17 disputes plus
+the separate CADJPY review block readiness. A passing session check verifies
+coverage and does not resolve disputed prices.
+
+Windows Time was running with manual startup. Five offsets ranged from
++5.1637 to +7.4212 ms. At 07:14 local time the service still reported
+leap 3, stratum 0, last successful sync 06:44:25 and last resync error 1.
+The application clock gate remained closed. The previous directions to
+enable a disabled service no longer describe the current configuration.
+Use the [current operations guide](MT5_REVISION_OPERATIONAL_GUIDE.md).
+
+The full regression run passed 551 cases with two deprecation warnings.
+The final MT5 run passed 75 cases, including two added after full-suite
+collection for duplicate audits and dispute labels. Across both runs 553
+distinct pytest cases passed. All 294 corruption cases and 52 browser
+checks passed. Independent historical verification reproduced 439 completed
+parents, 1,204 fills, 15,912 daily valuations, ending USD 112,109.61805902966
+and zero daily discrepancy. The synthetic 70-session account also had zero
+daily discrepancy. The installed interpreter matched the release fingerprint.
+Restart the console gracefully to load the release. Keep it inactive.
+
+See [root cause](MT5_REVISION_ROOT_CAUSE_REPORT.md),
+[finalization rules](MT5_CANDLE_FINALIZATION_SPEC.md),
+[per-instrument observations](results/paper_trading_3f3/readiness_observations.csv)
+and [release evidence](results/paper_trading_3f3/acceptance_summary.json).
+
+## Earlier 3F.2 review
 
 **Operational readiness BLOCKED. Prospective observation INACTIVE.**
 This section supersedes earlier readiness results. No system clock changes,

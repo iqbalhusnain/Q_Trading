@@ -107,3 +107,11 @@ the preceding date, including rollover after an overdue exit. Restore both
 the current and deferred runtime_open records. Do not approve CADJPY without
 a subsequent completed session and digest-bound review. See the latest
 FINAL_PAPER_TRADING_READINESS.md and keep observation inactive.
+
+## 3F.3 handoff
+The active fingerprint uses results/paper_trading_3f3/acceptance_summary.json.
+Read MT5_REVISION_ROOT_CAUSE_REPORT.md, MT5_CANDLE_FINALIZATION_SPEC.md
+and MT5_REVISION_OPERATIONAL_GUIDE.md. Preserve the private evidence and
+all pending approvals. Never promote a candidate or clear a journal to
+pass readiness. Include tests/test_mt5_finalization.py in market-data checks.
+Do not treat a successor alone or an accurate stripchart as sufficient.

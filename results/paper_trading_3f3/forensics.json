@@ -1,0 +1,28 @@
+{
+  "window": {
+    "start": "2026-12-29T17:53:22.311000+00:00",
+    "end_exclusive": "2026-12-29T17:53:22.540000+00:00",
+    "disputed_matches": 17,
+    "controls_matching": 0,
+    "searched_events": 22584,
+    "search_start": "2026-12-29T17:25:00.005000+00:00",
+    "search_end": "2026-12-29T17:54:59.748000+00:00"
+  },
+  "cad": {
+    "original_ingestion": "2026-12-29T01:11:01.253664+00:00",
+    "detected": "2026-12-29T01:12:34.492767+00:00",
+    "matches_early_tick": true,
+    "matches_retrievals": true,
+    "changed_fields": [
+      "close",
+      "spread"
+    ]
+  },
+  "counts": {
+    "open": 0,
+    "high": 1,
+    "low": 6,
+    "close": 17,
+    "spread": 4
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "date_local": "2026-12-30",
+  "zone": "Asia/Karachi",
+  "service": "Running",
+  "startup": "Manual",
+  "source_in_status": "time.windows.com,0x9",
+  "last_success_in_status": "2026-12-30T06:44:25+05:00",
+  "leap_indicator": 3,
+  "stratum": 0,
+  "verbose_state": "Unset",
+  "last_sync_error": "1 - no time data was available",
+  "event_ids": [37,35,158],
+  "first_probe_seconds": [0.0029926,0.0038388,0.0034273,0.0038850,null],
+  "first_probe_error": "last sample timed out",
+  "second_probe_start_local": "06:50:44",
+  "offset_seconds": [0.0057669,0.0074212,0.0051638,0.0060414,0.0051637],
+  "median_seconds": 0.0057669,
+  "application_synchronized": false,
+  "configuration_changes": false
+}
