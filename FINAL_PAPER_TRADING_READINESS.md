@@ -314,3 +314,9 @@ checks and build manifest. The release-specific evidence builder takes the
 full and targeted JUnit XML files and corruption CSV. It uses the recorded
 private monitor and browser outputs. Future reviews must evaluate the holds
 again and preserve these original results.
+
+## 3F.4 operational review | 30 December 2026
+18 verified, none authorized. No new disputes. W32Time stopped manual,
+three 10/28 observations, real rollover pending. Production gate closed.
+See [acceptance](PAPER_TRADING_OPERATIONAL_ACCEPTANCE.md) and
+[operator review](MT5_REVISION_RESOLUTION_REPORT.md). Observation inactive.

@@ -1,0 +1,72 @@
+{
+  "baseline": "94cf063",
+  "installed_qualified": true,
+  "activation_gate": false,
+  "observations": [
+    {
+      "utc": "2026-12-30T04:44:17.789218+00:00",
+      "ready": 10,
+      "initial_future": 4,
+      "valid": 28
+    },
+    {
+      "utc": "2026-12-30T04:45:45.135348+00:00",
+      "ready": 10,
+      "initial_future": 2,
+      "valid": 28
+    },
+    {
+      "utc": "2026-12-30T04:47:10.769106+00:00",
+      "ready": 10,
+      "initial_future": 4,
+      "valid": 28
+    }
+  ],
+  "clock": {
+    "service": "Stopped",
+    "startup": "Manual",
+    "query": "0x80070426",
+    "offset_seconds": [
+      0.3290431,
+      0.3253823,
+      0.3245869,
+      0.3244556,
+      0.3194691,
+      0.3260924,
+      0.3109207,
+      0.3243711,
+      0.3280546,
+      0.3232858
+    ],
+    "median_seconds": 0.32452125,
+    "synchronized": false
+  },
+  "rollover": {
+    "status": "PENDING",
+    "single_sample_symbols": 28,
+    "combined_validation_seconds": 6.454792261123657
+  },
+  "disputes": 18,
+  "verified": 18,
+  "approved": 0,
+  "new_disputes": 0,
+  "engineering": "PASS",
+  "historical_integrity": "BLOCKED",
+  "operational": "BLOCKED",
+  "prospective": "INACTIVE",
+  "regression": {
+    "distinct_passed": 206,
+    "by_module": {
+      "tests.test_review_3f4": 23,
+      "tests.test_mt5_finalization": 40,
+      "tests.test_mt5_resolution": 15,
+      "tests.test_mt5_market_data": 20,
+      "tests.test_application": 11,
+      "tests.test_paper_runtime": 26,
+      "tests.test_staggered_runtime": 33,
+      "tests.test_paper_recovery": 35,
+      "tests.test_paper_state_recovery": 3
+    },
+    "full_suite_rerun": false
+  }
+}
