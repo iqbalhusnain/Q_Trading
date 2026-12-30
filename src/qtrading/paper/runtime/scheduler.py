@@ -11,7 +11,7 @@ from .engine import initialize, encode
 from ..database import utc_now
 from ..market_data.mt5_adapter import Adapter
 from ..market_data.audit import inspect
-from ..market_data.market_cache import date, load, open_cache
+from ..market_data.market_cache import date, load, open_cache, last_check
 from ..market_data.readiness import decision, digest
 from ..recovery import writer
 from scripts.run_backtest import POINTS, LOT_UNITS
@@ -26,6 +26,9 @@ def initialization(cache, target, readiness):
         s=row["symbol"]
         key=s+"|"+row["broker"]
         bars=load(cache,key)
+        check=last_check(cache,key)
+        if check and check[0]!="FINALIZED":
+            raise ValueError("unconfirmed history")
         if row.get("history_digest")!=digest(bars):
             raise ValueError("history changed since readiness")
         state=decision(cache,key,bars)

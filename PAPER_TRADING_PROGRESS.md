@@ -351,3 +351,9 @@ Reproduced on a disposable bar-634 partial close. Before correction there were z
 - Installed release fingerprint matched. Engineering PASS, operational BLOCKED, observation INACTIVE. Connected polls 14/28, 14/28, 5/28. Windows Time still stopped and disabled. Median offset +3.604317 s.
 - CADJPY December 29 completed. After the first downloads spanned rollover, two expanded retrievals matched the entire pending prefix and successor with zero regime or crossing changes. Explicit operator decision pending. The monitor also flagged 17 newly disputed December 29 candles. No approvals or cache replacements performed.
 - See FINAL_PAPER_TRADING_READINESS.md and results/paper_trading_3f2. Require clock recovery, revision reviews and three stable 28/28 polls. Keep the installed console under operator control and require graceful restart to load the repair.
+
+## 3F.3 evidence and acquisition repair - 30 December 2026
+- Preserved 24 original, candidate, repeat and working SQLite stores via the SQLite backup API. Integrity checks passed. Private manifest and diagnostic inputs are under the user profile in .qtrading/forensics-3f3.
+- All 17 disputed closes and no controls matched the bid vector at 17:53:22.311 UTC on December 29. All 17 original OHLC matched intraday prefixes. Fresh D1 and M1 agreed on all 28. Exact terminal versus upstream attribution is unavailable.
+- Added durable validation checks with two D1 windows, M1 reconstruction, immutable accepted data, revision quarantine and pre-session quote rejection. Retained legacy tests and ran 75 focused tests successfully. The new guard held 17/17 stale replays and accepted 11/11 controls.
+- Private prefix-review-0.sqlite retains the three previous approvals. All 17 new disputes and CADJPY remain pending. No active cache substitution, broker orders, clock edits or prospective activity. Full suite and final evidence in progress.

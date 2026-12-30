@@ -3,7 +3,7 @@ import time
 import numpy as np
 from ..strategy_c import StrategyCInstrument
 from ..indicators import efficiency_ratio_at, vol_at, zscore_at, cross_sign, PCTL_MIN, ER_WIN
-from .market_cache import date, gaps, load, refresh
+from .market_cache import date, gaps, load, refresh, last_check
 from .readiness import conversion, decision, session_check, CLOSED
 from .mt5_adapter import compatible, mapping, weekend
 
@@ -103,6 +103,9 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
                     except ValueError as exc:
                         if str(exc) != "REVISED_BAR":
                             raise
+            check=last_check(cache,key)
+            if check and check[0]=="PENDING_VALIDATION":
+                raise ValueError("PENDING_VALIDATION")
             row["revisions"] = cache.execute(
                 "SELECT count(*) FROM revisions WHERE symbol=?", (key,)).fetchone()[0]
             if not bars:
@@ -112,9 +115,14 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
             row.update(metrics)
             witness = cache.execute("SELECT opening FROM sessions WHERE symbol=?", (key,)).fetchone()
             opening = witness[0] if witness else 0
+            if status=="READY" and tick["source_utc"]<opening:
+                row.update(status="STALE_QUOTE",quote_status="PRE_SESSION_QUOTE")
             row.update(opening_ts=opening, opening=str(date(opening)), _close=bars[max(bars)][3],
                        session_check=session_check(bars,opening,observed,CLOSED),
                        revision=decision(cache,key,bars))
+            row["approval_status"] = row["revision"]
+            if row["revisions"]:
+                row["revision"] = "DISPUTED"
             row["revision_block"] = bool(row["revisions"] or row["revision"] == "REVIEW_REQUIRED")
             if row["revision_block"]:
                 row["status"] = "REVISED_BAR"
@@ -127,7 +135,7 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
         except ValueError as exc:
             row["status"] = str(exc) if str(exc) in {
                 "MISSING_SYMBOL","AMBIGUOUS_SYMBOL","INVALID_BAR","MISSING_SESSION",
-                "INSUFFICIENT_HISTORY","REVISED_BAR"} else "INVALID_BAR"
+                "INSUFFICIENT_HISTORY","REVISED_BAR","PENDING_VALIDATION"} else "INVALID_BAR"
         except ConnectionError:
             row["status"] = "TERMINAL_DISCONNECTED"
     if cache is not None:

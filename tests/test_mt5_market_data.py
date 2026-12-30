@@ -17,7 +17,7 @@ NOW = 1704700800
 
 
 class Terminal:
-    TIMEFRAME_D1 = 1
+    TIMEFRAME_D1 = 16408
     connected = True
     def initialize(self, **kw):
         assert set(kw) == {"timeout"}
@@ -35,7 +35,11 @@ class Terminal:
     def symbol_info_tick(self, name):
         return self.tick
     def copy_rates_from_pos(self, name, frame, start, count):
-        assert (frame,start) == (1,0)
+        if frame == 1:
+            assert start == 0
+            return [dict(self.rows[-2],tick_volume=1),dict(self.rows[-2],time=self.rows[-1]["time"]-60,tick_volume=1),
+                    dict(self.rows[-1],close=3)]
+        assert (frame,start) == (self.TIMEFRAME_D1,0)
         self.count = count
         return self.rows[-count:]
 
@@ -44,7 +48,7 @@ class Terminal:
 def feed():
     t = Terminal()
     t.tick = NS(time_msc=NOW*1000, bid=2, ask=3)
-    t.rows = [dict(time=NOW-i*86400, open=2, high=4, low=1, close=3, spread=20)
+    t.rows = [dict(time=NOW-i*86400, open=2, high=4, low=1, close=3, spread=20, tick_volume=2)
               for i in range(20,-1,-1)]
     return t
 

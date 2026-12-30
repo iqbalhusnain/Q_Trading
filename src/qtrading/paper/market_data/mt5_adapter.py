@@ -80,6 +80,13 @@ class Adapter:
             reason = "INVALID_QUOTE" if reason == "FUTURE_QUOTE" else "STALE_QUOTE"
         return data, reason
 
+    def minutes(self, name, count):
+        """Read only MT5 TIMEFRAME_M1 (one minute) for D1 corroboration."""
+        rows = self._rates(name, 1, 0, count)
+        if rows is None:
+            raise ConnectionError
+        return rows
+
     def daily(self, name, count):
         rows = self._rates(name, self._daily, 0, count)
         if rows is None:
