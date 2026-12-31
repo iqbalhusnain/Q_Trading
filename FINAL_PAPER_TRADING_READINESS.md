@@ -320,3 +320,12 @@ again and preserve these original results.
 three 10/28 observations, real rollover pending. Production gate closed.
 See [acceptance](PAPER_TRADING_OPERATIONAL_ACCEPTANCE.md) and
 [operator review](MT5_REVISION_RESOLUTION_REPORT.md). Observation inactive.
+
+## 3F.4 overnight review | 31 December 2026
+
+**BLOCKED.** All 28 had timely quotes after confirmation at the genuine
+rollover. Later history diverged for ten symbols, all traced to 16:24 UTC
+on December 30. Three dry polls returned 10/28 on a clone of the console
+feed. Seven symbols are clear across both records. No approval was applied.
+The clock gate passed during the polls, with a separate Windows stale
+sync error to investigate. See [forensic findings](MT5_OVERNIGHT_FORENSICS.md).

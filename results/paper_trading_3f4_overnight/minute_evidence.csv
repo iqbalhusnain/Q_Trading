@@ -1,0 +1,29 @@
+symbol,minute_utc,difference,both_windows_match_evidence
+AUDCAD,,unchanged,True
+AUDCHF,2026-12-30T16:24Z,M1 spread,True
+AUDJPY,,unchanged,True
+AUDNZD,,unchanged,True
+AUDUSD,,unchanged,True
+CADCHF,,unchanged,True
+CADJPY,,unchanged,True
+CHFJPY,2026-12-30T16:24Z,M1 spread,True
+EURAUD,,unchanged,True
+EURCHF,2026-12-30T16:24Z,M1 spread,True
+EURGBP,2026-12-30T16:24Z,M1 spread,True
+EURJPY,2026-12-30T16:24Z,M1 spread,True
+EURNZD,2026-12-30T16:24Z,M1 spread,True
+EURUSD,,unchanged,True
+GBPAUD,,unchanged,True
+GBPCHF,2026-12-30T16:24Z,M1 open and tick volume,True
+GBPJPY,2026-12-30T16:24Z,M1 spread,True
+GBPNZD,,unchanged,True
+GBPUSD,,unchanged,True
+NZDCAD,,unchanged,True
+NZDCHF,,unchanged,True
+NZDJPY,2026-12-30T16:24Z,M1 spread,True
+NZDUSD,,unchanged,True
+USDCAD,2026-12-30T16:24Z,M1 spread,True
+USDCHF,,unchanged,True
+USDJPY,,unchanged,True
+XAGUSD,,unchanged,True
+XAUUSD,,unchanged,True

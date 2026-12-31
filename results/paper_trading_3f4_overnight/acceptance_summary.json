@@ -1,0 +1,35 @@
+{
+  "build": "69f493655a91f15ebb615cfa2884bd1ea6f0c20ea19bb24eb2ba094299e2f430",
+  "engineering": "PASS",
+  "observation": "INACTIVE",
+  "tests": 613,
+  "passed": 613,
+  "duration_seconds": 1267.801,
+  "targeted": 112,
+  "targeted_failed": 0,
+  "corruption": 294,
+  "corruption_failed": 0,
+  "browser": 52,
+  "browser_failed": 0,
+  "ready_counts": [
+    10,
+    10,
+    10
+  ],
+  "clock_checks": [
+    true,
+    true,
+    true
+  ],
+  "samples": 209,
+  "start": "2026-12-30T16:02:33.126026+00:00",
+  "end": "2026-12-31T02:32:51.452314+00:00",
+  "max_gap_s": 305.8203954696655,
+  "clock_failed": 4,
+  "sampled_disconnects": 0,
+  "window_success": 28,
+  "stable": 18,
+  "stable_with_fx": 16,
+  "clear_of_recorded_holds": 7,
+  "operational": "BLOCKED"
+}

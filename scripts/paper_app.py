@@ -51,7 +51,7 @@ def build_digest():
 
 def qualified():
     try:
-        result=json.loads((ROOT/"results/paper_trading_3f3/acceptance_summary.json").read_text())
+        result=json.loads((ROOT/"results/paper_trading_3f4_overnight/acceptance_summary.json").read_text())
         return (result["engineering"]=="PASS" and result["build"]==build_digest()
                 and result["tests"]==result["passed"]>0 and result["browser_failed"]==0)
     except (KeyError,ValueError,OSError):

@@ -51,8 +51,10 @@ def transition(db, symbol, previous, opening, samples):
     accepted = db.execute("SELECT payload FROM completed_d1 WHERE symbol=? AND stamp=?",
                           (key, previous)).fetchall()
     revisions = db.execute("SELECT stamp FROM revisions WHERE symbol=?", (key,)).fetchall()
-    if revisions:
+    if any(t==previous for (t,) in revisions):
         issues.add("DISPUTED")
+    if any(t!=previous for (t,) in revisions):
+        issues.add("OTHER_SESSION_DISPUTE")
     if len(checks) != 1 or len(accepted) != 1:
         issues.add("MISSING_OR_DUPLICATE_FINALIZATION")
     logged = checks[0][0] if checks else None
@@ -66,6 +68,7 @@ def transition(db, symbol, previous, opening, samples):
                 or body["witness"] != body["repeat_open"]):
             issues.add("JOURNAL_MISMATCH")
     confirmed = quote = None
+    changed = {}
     holds = repeats = bad_clock = 0
     for sample, row in samples:
         if not matching(row, previous, opening) or row["broker"] != first["broker"]:
@@ -73,6 +76,14 @@ def transition(db, symbol, previous, opening, samples):
             continue
         if not sample["clock_ok"]:
             bad_clock += 1
+        if candidate:
+            bar = row["rates"][0]
+            fields = ("open","high","low","close","spread","tick_volume")
+            observed = [bar[k] for k in fields]
+            observed[4] *= body["point"]
+            for field,old,new in zip(fields,candidate,observed):
+                if old!=new:
+                    changed.setdefault(field,utc(row["received"]))
         if (row.get("error") or row.get("hold") or not sample["connected"]
                 or row.get("check") != ["FINALIZED", previous, opening]):
             holds += 1
@@ -80,11 +91,9 @@ def transition(db, symbol, previous, opening, samples):
         if not row["validation_start"] <= row["validation_end"] <= sample["utc"]:
             issues.add("INVALID_SAMPLE_TIME")
             continue
-        if candidate is None:
+        if not candidate:
             continue
-        bar = row["rates"][0]
-        prices = [bar[k] for k in ("open","high","low","close")]
-        if prices+[bar["spread"]*body["point"], bar["tick_volume"]] != candidate:
+        if observed != candidate:
             issues.add("PREDECESSOR_MISMATCH")
             continue
         if confirmed is None:
@@ -124,7 +133,7 @@ def transition(db, symbol, previous, opening, samples):
                 first_qualifying_quote=utc(quote),
                 remaining_s=None if quote is None else opening+300-quote,
                 holds=holds, repeats=repeats, clock_failures=bad_clock,
-                finalizations=len(checks), issues=sorted(issues))
+                finalizations=len(checks), first_change_by_field=changed, issues=sorted(issues))
 
 
 def overlap(db, reference, symbols):

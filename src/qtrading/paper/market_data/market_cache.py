@@ -121,19 +121,35 @@ def refresh(c, api, key, broker, point, now, audit=False):
             (symbol,stamp,successor,state,observed,recorded,payload,reason)
             VALUES(?,?,?,?,?,?,?,?)""",(key,stamp,end,state,now,time.time(),payload,reason))
 
-    def disputes(view,end,source_open):
+    # The immutable five-field strategy series has no volume column.
+    # Reuse the original D1/M1 witness for each validated bar, including
+    # earlier members of a catch-up batch. Never infer legacy volumes.
+    accepted_volumes={}
+    for (payload,) in c.execute(
+            "SELECT payload FROM candle_checks WHERE symbol=? AND state='FINALIZED' "
+            "AND stamp>=? ORDER BY id", (key,min(incoming))):
+        for stamp,values in json.loads(payload)["candidate"].items():
+            accepted_volumes.setdefault(int(stamp),values[5])
+
+    def disputes(view,counts,end,source_open):
         found=False
         with c:
             for t,q in view.items():
-                if t in previous and previous[t]!=q:
+                if t not in previous:
+                    continue
+                old=previous[t]
+                if t in accepted_volumes and accepted_volumes[t]!=counts[t]:
+                    old=old+[accepted_volumes[t]]
+                    q=q+[counts[t]]
+                if old!=q:
                     found=True
                     c.execute("INSERT OR IGNORE INTO revisions VALUES(?,?,?,?,?)",
-                              (key,t,json.dumps(previous[t]),json.dumps(q),now))
-                    log("DISPUTED",t,"accepted conflict",dict(original=previous[t],candidate=q,source_open=source_open),end)
+                              (key,t,json.dumps(old),json.dumps(q),now))
+                    log("DISPUTED",t,"accepted conflict",dict(original=old,candidate=q,source_open=source_open),end)
         if found:
             raise ValueError("REVISED_BAR")
 
-    disputes(incoming,successor,witness)
+    disputes(incoming,volumes,successor,witness)
     current=last_check(c,key)
     new=sorted(incoming.keys()-previous.keys())
     verified=not new and current and tuple(current)==("FINALIZED",latest,successor)
@@ -150,7 +166,7 @@ def refresh(c, api, key, broker, point, now, audit=False):
             log("PENDING_VALIDATION",latest,"successor observed",body)
     minutes=_minutes(api,broker,targets[0],successor,now,point)
     second,end,opening,repeat_volumes=_daily(api.daily(broker,count+3),point,now)
-    disputes(second,end,opening)
+    disputes(second,repeat_volumes,end,opening)
     body.update(repeat={t:[*second[t],repeat_volumes[t]] if t in second else None for t in targets},repeat_end=end,repeat_open=opening,
                 minute_count=len(minutes),minute_last=max(minutes,default=None),
                 minute_sha256=hashlib.sha256(json.dumps(minutes).encode()).hexdigest())

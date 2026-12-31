@@ -382,3 +382,17 @@ Recorder remains closed. New offline analyzer executed on retained 12-sample fil
 
 ## 3F.4 pre-overnight preparation verified | December 30
 f8c1115 adds ANALYZE_MT5_ROLLOVER.cmd and 30 offline regressions. Repository run 574 passed, 2 prospective-mode tests deselected, plus 30 distinct new passes. No production fingerprint change. Installed lab 52 browser checks, 70 synthetic days and zero independent error. Latest clock function passed but Windows last resync error 2 remains an independent hold. Rechecked private manifest and all 18 pending bindings. No approvals, cutover, initialization of a prospective account or activation. Daytime recorder intentionally closed. See PAPER_TRADING_OPERATOR_MANUAL.md, PAPER_TRADING_REHEARSAL_REPORT.md, PAPER_TRADING_MONITORING_PLAN.md and PAPER_TRADING_PRE_ACTIVATION_CHECKLIST.md. Operator starts tonight's recorder manually. Next analyze the finished real capture, repeat evidence checks, obtain individual decisions and verify operational gates. Stop before activation.
+
+## 3F.4 overnight investigation checkpoint | December 31
+Preserved the overnight capture and verified isolated copies. Four failing
+fixtures reproduced cross-session attribution and volume-only misses. The
+repaired analyzer preserved the nine December 30 disputes and the GBPCHF
+finding. Replaying two separate downloads detected all ten without duplicates.
+Both windows pinpointed the same minute for all ten using the original M1
+fingerprints. See MT5_OVERNIGHT_FORENSICS.md. 18 earlier reviews still
+match, none approved. Three connected polls each returned 10/28, with
+three further symbols under separate recorder review. Keep observation inactive.
+Completed full pytest with 613 passed and two plugin deprecation warnings.
+112 focused, 294 corruption and 52 browser checks passed. The verified
+release fingerprint and sanitized counts are in results/paper_trading_3f4_overnight.
+Next step is individual operator review. Do not promote a dataset or activate.

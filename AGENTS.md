@@ -115,3 +115,11 @@ and MT5_REVISION_OPERATIONAL_GUIDE.md. Preserve the private evidence and
 all pending approvals. Never promote a candidate or clear a journal to
 pass readiness. Include tests/test_mt5_finalization.py in market-data checks.
 Do not treat a successor alone or an accurate stripchart as sufficient.
+
+## 3F.4 overnight handoff
+Read MT5_OVERNIGHT_FORENSICS.md before assessing initialization.
+The current build evidence is results/paper_trading_3f4_overnight/acceptance_summary.json.
+Include tests/test_overnight_forensics.py. Keep the 18 older reviews separate
+from nine spread disputes and the GBPCHF minute/volume exception on December 30.
+Do not promote a feed solely on the console count or treat a price-series
+digest as approval of a changed volume witness. No approvals or activation.
