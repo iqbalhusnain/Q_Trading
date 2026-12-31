@@ -1,0 +1,7 @@
+lost_utc,synchronized_utc,context
+2026-12-30T16:23:27.322Z,2026-12-30T16:24:00.013Z,recorded session
+2026-12-31T00:11:11.180Z,2026-12-31T00:11:12.810Z,after recorded opening window
+2026-12-31T04:12:04.398Z,2026-12-31T04:12:09.074Z,Windows standby recovery
+2026-12-31T05:47:04.785Z,2026-12-31T05:47:37.314Z,later journal observation
+2026-12-31T05:47:47.190Z,2026-12-31T05:47:50.370Z,later journal observation
+2026-12-31T06:09:13.385Z,2026-12-31T06:31:04.886Z,later journal observation

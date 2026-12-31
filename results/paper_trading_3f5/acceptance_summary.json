@@ -1,0 +1,100 @@
+{
+  "baseline": "19fc29f6fb4b7d32deaff9b1c5750f8453a55f0c",
+  "qualified": true,
+  "tests": [
+    {
+      "group": "repository_before_new_tests",
+      "tests": 613,
+      "passed": 613,
+      "failed": 0
+    },
+    {
+      "group": "additional",
+      "tests": 23,
+      "passed": 23,
+      "failed": 0
+    },
+    {
+      "group": "corruption_subset",
+      "tests": 294,
+      "passed": 294,
+      "failed": 0
+    }
+  ],
+  "test_total": 636,
+  "candidate_cases": 28,
+  "unique_symbols": 21,
+  "groups": {
+    "prior": 11,
+    "deferred": 7,
+    "new": 10
+  },
+  "approvals_applied": 0,
+  "eligible_changes": 0,
+  "reconnect": {
+    "MATCH": 18,
+    "SPREAD": 9,
+    "OPEN/COUNT_DIFFERENCE": 1
+  },
+  "synthetic_ledger": {
+    "status": "PASS",
+    "ending_equity_usd": 100000.0,
+    "max_error_usd": 0.0,
+    "open_positions": 0,
+    "fills": 0
+  },
+  "financial_comparisons": 6,
+  "max_error": 0.0,
+  "benchmark_prior_verified": {
+    "ending_equity_usd": 112109.61805902966,
+    "fills": 1204,
+    "completed_parents": 439,
+    "flipped_parents": 163,
+    "daily_valuations": 15912,
+    "max_error_usd": 1.4551915228366852e-11
+  },
+  "observation": "INACTIVE",
+  "production_policy_changed": false,
+  "batches": [
+    {
+      "phase": "memory_rehearsal",
+      "counts": [
+        28,
+        28,
+        28
+      ],
+      "clock": true,
+      "eligible_at_last_sample": true
+    },
+    {
+      "phase": "interrupted_clone",
+      "counts": [
+        10,
+        9,
+        10
+      ],
+      "clock": false,
+      "eligible_at_last_sample": false
+    },
+    {
+      "phase": "unapproved_after_resume",
+      "counts": [
+        10,
+        10,
+        10
+      ],
+      "clock": false,
+      "eligible_at_last_sample": false
+    },
+    {
+      "phase": "latest_clone",
+      "counts": [
+        10,
+        10,
+        10
+      ],
+      "clock": false,
+      "eligible_at_last_sample": false
+    }
+  ]
+}

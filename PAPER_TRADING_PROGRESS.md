@@ -396,3 +396,22 @@ Completed full pytest with 613 passed and two plugin deprecation warnings.
 112 focused, 294 corruption and 52 browser checks passed. The verified
 release fingerprint and sanitized counts are in results/paper_trading_3f4_overnight.
 Next step is individual operator review. Do not promote a dataset or activate.
+
+## 3F.5 review checkpoint | 31 December 2026
+
+28 individual private packages in review-3f5/decisions-for-review. No operator
+approvals. Both download windows corroborated 58,744 rows and all 28 dated
+tick summaries agreed on OHLC and minimum spread. An in-memory rehearsal
+reached three 28/28 observations and passed eligibility. The isolated lab
+ledger independently reconciled. Original console feed unchanged. The first
+unapproved dry series has a long gap and cannot count for readiness.
+The complete baseline suite passed 613 cases including 294 corruption cases.
+The additional 23 isolated checks passed independently. Six financial probes
+reconciled with zero maximum discrepancy. The terminal journal exposed
+disconnects between polls. The 04:14 UTC minute alerts on two symbols
+predicted the only two subsequent changes among 7,280 matched minutes.
+Completed D1 history remained stable. Latest actual clone checks returned
+10/28 three times with an unsynchronized Windows clock. No activation.
+See MT5_REVISION_MANAGEMENT_3F5.md and results/paper_trading_3f5.
+Stop at individual operator decisions. Keep the six-field volume witness
+separate from the strategy digest. No production policy was changed.

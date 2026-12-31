@@ -1,0 +1,4 @@
+date_pkt,measured_from_pkt,service,startup,source,leap,stratum,last_good_pkt,last_error,peer,offset1_s,offset2_s,offset3_s,offset4_s,offset5_s
+2026-12-31,08:13:06,Running,Automatic,time.windows.com,0,5,06:05:24,2,Active,0.1302153,0.1364671,0.1343283,0.1359791,0.1382387
+2026-12-31,09:15:10,Running,Automatic,time.windows.com,3,0,06:05:24,1,Pending,0.1484938,0.1922770,0.1650324,0.1657667,0.1649805
+2026-12-31,12:36:35,Running,Automatic,time.windows.com,3,0,06:05:24,1,Pending,0.3046082,0.3204885,0.2801315,0.2912405,0.3061643

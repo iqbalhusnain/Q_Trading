@@ -329,3 +329,12 @@ on December 30. Three dry polls returned 10/28 on a clone of the console
 feed. Seven symbols are clear across both records. No approval was applied.
 The clock gate passed during the polls, with a separate Windows stale
 sync error to investigate. See [forensic findings](MT5_OVERNIGHT_FORENSICS.md).
+
+## 3F.5 | 31 December 2026
+
+**BLOCKED.** Three isolated in-memory review simulations reached 28/28
+before standby. Three final checks of the unapproved console feed clone
+returned 10/28, with Windows Time unsynchronized. 28 private review items
+remain pending. No new completed-session dispute was established. Two
+forming-session warnings were confirmed and corrected upstream before
+publication. Continue only after [individual review](MT5_REVISION_MANAGEMENT_3F5.md).
