@@ -2,6 +2,33 @@
 
 ## Operator review
 
+Double-click `REVIEW_PAPER_CORRECTIONS.cmd` in the repository. It checks
+the pinned 28 packages, verifies saved receipts and skips verified decisions.
+The order is CADJPY on December 28, the 17 December 29 prefixes, then
+the 10 December 30 corrections. Approval for one date does not cover another.
+If an earlier correction is uncertain, defer later corrections for that
+symbol too.
+
+- A opens the approval prompt. Supply your own reference, reason and the
+  exact displayed symbol/date phrase. A alone never approves anything.
+- D leaves the item unresolved and moves on. Deferred items reappear next run.
+- C or an empty choice stops the review and lists unresolved corrections.
+  An empty reference, empty reason or incorrect phrase also cancels.
+
+Allow the evidence checks to finish before closing the window. Each confirmed
+item is checked again before writing and verified after reopening the receipt
+store. The final check revalidates the inventory. If interrupted, run the same
+launcher again. If verification fails, preserve all files and investigate.
+Do not remove an existing key, database or receipt to clear an error.
+The launcher checks the saved evidence. It does not refresh MT5, grant
+approval for later disagreements, promote a cache or create an account.
+
+For a read-only count and remaining list from the repository root, run
+
+```powershell
+& "$HOME\.qtrading\venv-3f\Scripts\python.exe" validation\operator_review.py --status
+```
+
 Open `%USERPROFILE%\.qtrading\review-3f5\remediation\individual-review.csv`
 locally. Its 28 rows cover 21 symbols. There are 18 earlier issues, nine
 December 30 spread changes and one December 30 volume change. The table shows

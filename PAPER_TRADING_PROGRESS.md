@@ -430,3 +430,20 @@ verifier found zero error at USD 100,000 with no open positions. No real
 decision or account was created. See MT5_OPERATIONAL_REMEDIATION_3F5.md
 and results/paper_trading_3f5_remediation for handoff. Await operator
 review and clock recovery. Keep genuine readiness blocked.
+
+### 3F.5 operator approval checkpoint, 2026-12-31
+Installed release and production clock passed at 20:51 PKT. Peer 0x8, leap 0,
+stratum 5, error 0, last successful sync 20:40:21. Pinned manifest unchanged.
+Two fresh 28-symbol D1 windows and all 28 individual bindings matched.
+The disputed sessions covered 39,986 minutes and 1,170,600 ticks.
+No further completed session was available. A separate Dec 31 intraday
+XAUUSD discrepancy remains outside the 28 packages (12:00 UTC, 377 M1
+volume vs 376 bid ticks twice). Initial M1 lag on 27 symbols cleared on
+refresh through 15:50 UTC. Keep live holds separate from these decisions.
+Private evidence under review-3f5/remediation/operator-clock-check.
+REVIEW_PAPER_CORRECTIONS.cmd cancelled before any consent in a real console.
+0 receipts, 28 unresolved. 85 focused tests passed, including LAB resume.
+Full regression passed 675 tests with two dependency warnings. At 21:14
+the clock gate passed again, last successful synchronization 20:57:09 PKT.
+The XAUUSD intraday volume difference persisted on a further retrieval.
+No promotion, real approval, prospective account or activation.

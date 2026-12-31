@@ -119,7 +119,7 @@ def review(home):
             check(len(b)>0 and [b[0],max(b),min(b),b[-1]]==item["replacement"][:4] and
                   min(np.rint((q["ask"]-b)/point))*point==item["replacement"][4],"tick mismatch")
         check(actual==expected|changes and len(actual)==28,"review inventory")
-    print(len(actual),"pending reviews. No authorization applied.")
+    print(len(actual),"verified review packages. This check does not issue authorization.")
     print("Private manifest SHA-256",fingerprint(manifest))
 
 
