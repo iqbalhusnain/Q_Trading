@@ -5,6 +5,7 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+import time
 
 from . import Mode, gate
 from .engine import initialize, encode
@@ -13,6 +14,8 @@ from ..market_data.mt5_adapter import Adapter
 from ..market_data.audit import inspect
 from ..market_data.market_cache import date, load, open_cache, last_check
 from ..market_data.readiness import decision, digest
+from ..market_data.reconnect import Watch, held, schema
+from ..market_data.receipts import verify_links
 from ..recovery import writer
 from scripts.run_backtest import POINTS, LOT_UNITS
 
@@ -21,10 +24,14 @@ def initialization(cache, target, readiness):
     """Stage a flat inactive account only from a fully reviewed dataset."""
     if {r["symbol"] for r in readiness if r["status"]=="READY"} != set(POINTS):
         raise ValueError("unresolved readiness")
+    if not verify_links(cache) and any(r.get("reconnect_check") for r in readiness):
+        raise ValueError("missing initialization receipts")
     history={}
     for row in readiness:
         s=row["symbol"]
         key=s+"|"+row["broker"]
+        if held(cache,key):
+            raise ValueError("unresolved reconnect evidence")
         bars=load(cache,key)
         check=last_check(cache,key)
         if check and check[0]!="FINALIZED":
@@ -74,15 +81,31 @@ class Monitor:
                         with closing(self.api or Adapter()) as api:
                             if api.connect(self.terminal):
                                 with closing(open_cache(self.root/"feed.sqlite")) as cache:
-                                    rows=inspect(api,POINTS,LOT_UNITS,{},None,300,cache,True)
+                                    if isinstance(api,Adapter):
+                                        watch=Watch(cache,api,time.time())
+                                        bound=verify_links(cache,(watch.company,watch.server))
+                                        rows=inspect(api,POINTS,LOT_UNITS,{},None,300,cache,True,watch=watch)
+                                        for row in rows:
+                                            row["receipts_verified"]=bound
+                                    else:
+                                        rows=inspect(api,POINTS,LOT_UNITS,{},None,300,cache,True)
                                     for r in rows:
                                         if r.get("broker") and r.get("warm"):
                                             key=r["symbol"]+"|"+r["broker"]
                                             r["history_digest"]=digest(load(cache,key))
                                 status="CONNECTED" if all(r["status"]!="TERMINAL_DISCONNECTED"
                                                           for r in rows) else "DEGRADED"
+                    except (ValueError, KeyError, TypeError, sqlite3.Error):
+                        rows=[dict(symbol=s,status="EVIDENCE_REQUIRED",revision_block=True) for s in POINTS]
+                        status="DEGRADED"
                     except (ConnectionError, ImportError, OSError):
                         status="TERMINAL_DISCONNECTED"
+                    if status=="TERMINAL_DISCONNECTED" and self.api is None:
+                        with closing(open_cache(self.root/"feed.sqlite")) as cache,cache:
+                            schema(cache)
+                            missed=time.time()
+                            cache.execute("INSERT OR IGNORE INTO feed_events VALUES(?,?,?)",
+                                          (missed,"OFFLINE",int(missed//60)*60-300))
                 elif self.mode==Mode.RECOVERY_REQUIRED:
                     status="RECOVERY_REQUIRED"
                 for r in rows:

@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 
 
 class Adapter:
-    __slots__ = ("_init", "_stop", "_info", "_names", "_symbol", "_tick", "_rates", "_daily")
+    __slots__ = ("_init", "_stop", "_info", "_names", "_symbol", "_tick", "_rates", "_daily",
+                 "_history", "_all_ticks")
 
     def __init__(self, api=None):
         if api is None:
@@ -18,6 +19,28 @@ class Adapter:
         self._tick = api.symbol_info_tick
         self._rates = api.copy_rates_from_pos
         self._daily = api.TIMEFRAME_D1
+        try:
+            self._history = api.copy_ticks_range
+            self._all_ticks = api.COPY_TICKS_ALL
+        except AttributeError:
+            self._history = None
+
+    def journal(self):
+        from pathlib import Path
+        info=self._info()
+        if not info or not info.connected:
+            raise ConnectionError
+        return Path(info.data_path)/"logs",info.company
+
+    def ticks(self,name,start,end):
+        """Bounded UTC read. The provider includes the final timestamp."""
+        if self._history is None or not 0 < end-start <= 86400 or end > time.time():
+            raise ConnectionError
+        rows=self._history(name,datetime.fromtimestamp(start,timezone.utc),
+                           datetime.fromtimestamp(end,timezone.utc),self._all_ticks)
+        if rows is None:
+            raise ConnectionError
+        return rows[rows["time_msc"]<end*1000]
 
     def connect(self, path=None):
         for _ in range(2):

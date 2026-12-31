@@ -35,6 +35,8 @@ def eligible(samples, clock, tested, now):
             return False
         series=fingerprints
         for r in rows:
+            if r.get("reconnect_check") and not r.get("receipts_verified"):
+                return False
             if not (r.get("broker") and r.get("history_digest") and r["status"]=="READY" and r["compatible"] and r["warm"]
                     and r["session_check"]=="COMPLETE" and not r["revision_block"]
                     and 0<=times[-1]-r["source_utc"]<=300

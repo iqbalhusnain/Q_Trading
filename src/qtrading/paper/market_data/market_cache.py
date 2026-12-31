@@ -24,7 +24,8 @@ def gaps(bars):
 def open_cache(path):
     c = sqlite3.connect(path)
     names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if names - {"completed_d1", "revisions", "sessions", "decisions", "candle_checks"}:
+    if names - {"completed_d1", "revisions", "sessions", "decisions", "candle_checks",
+                "feed_events","feed_scans","feed_cursor","feed_conflicts"}:
         c.close()
         raise ValueError("Dedicated market cache required")
     c.execute("PRAGMA journal_mode=WAL")

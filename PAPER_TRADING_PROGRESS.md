@@ -415,3 +415,18 @@ Completed D1 history remained stable. Latest actual clone checks returned
 See MT5_REVISION_MANAGEMENT_3F5.md and results/paper_trading_3f5.
 Stop at individual operator decisions. Keep the six-field volume witness
 separate from the strategy digest. No production policy was changed.
+
+### 3F.5 remediation checkpoint
+Private evidence remains under review-3f5/remediation. Two fresh histories,
+the four-day M1 holdout and three disposable monitor runs are complete.
+No genuine receipt issued. Clock error 2 returned. Resume with the isolated
+receipt rehearsal, test XML and final release checks. Never publish a lab cache.
+
+### 3F.5 remediation verification
+Receipt, reconnect and stale-clock guards tested. The 636-case suite plus
+184 focused cases including 30 new tests all passed, as did 52 browser
+checks. Fresh post-wake completed histories matched. The independent lab
+verifier found zero error at USD 100,000 with no open positions. No real
+decision or account was created. See MT5_OPERATIONAL_REMEDIATION_3F5.md
+and results/paper_trading_3f5_remediation for handoff. Await operator
+review and clock recovery. Keep genuine readiness blocked.

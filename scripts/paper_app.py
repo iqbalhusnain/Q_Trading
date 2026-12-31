@@ -51,7 +51,7 @@ def build_digest():
 
 def qualified():
     try:
-        result=json.loads((ROOT/"results/paper_trading_3f4_overnight/acceptance_summary.json").read_text())
+        result=json.loads((ROOT/"results/paper_trading_3f5_remediation/acceptance_summary.json").read_text())
         return (result["engineering"]=="PASS" and result["build"]==build_digest()
                 and result["tests"]==result["passed"]>0 and result["browser_failed"]==0)
     except (KeyError,ValueError,OSError):
@@ -66,9 +66,11 @@ def read(path):
 
 def synchronized():
     try:
-        q=subprocess.run(["w32tm","/query","/status"],capture_output=True,timeout=5)
+        q=subprocess.run(["w32tm","/query","/status","/verbose"],capture_output=True,timeout=5)
         text=q.stdout.decode(errors="replace")
         if (q.returncode or "Leap Indicator: 0" not in text or "Local CMOS" in text or
+                not re.search(r"Last Sync Error:\s*0\b",text) or
+                not re.search(r"Stratum:\s*(?:[1-9]|1[0-5])\b",text) or
                 "Source:" not in text or "Last Successful Sync Time:" not in text):
             return False
         check=subprocess.run(["w32tm","/stripchart","/computer:time.windows.com","/samples:3","/dataonly"],

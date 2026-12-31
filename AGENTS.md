@@ -123,3 +123,10 @@ Include tests/test_overnight_forensics.py. Keep the 18 older reviews separate
 from nine spread disputes and the GBPCHF minute/volume exception on December 30.
 Do not promote a feed solely on the console count or treat a price-series
 digest as approval of a changed volume witness. No approvals or activation.
+
+## 3F.5 remediation
+The tested release record is results/paper_trading_3f5_remediation/acceptance_summary.json.
+Keep the operator key, receipts and evidence private. Never issue real
+approvals in a test. See MT5_OPERATIONAL_REMEDIATION_3F5.md. Recheck the
+verbose Windows Time error after wake. Never erase feed conflicts or
+interpret simulated gate success as authorization.

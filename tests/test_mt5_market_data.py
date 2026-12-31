@@ -63,7 +63,8 @@ def test_safety_boundary(feed):
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id=="api":
                 assert node.attr in {"initialize","shutdown","terminal_info","symbols_get","symbol_info",
-                    "symbol_info_tick","copy_rates_from_pos","TIMEFRAME_D1","symbols","daily","specification","quote"}
+                    "symbol_info_tick","copy_rates_from_pos","TIMEFRAME_D1","symbols","daily","specification","quote",
+                    "copy_ticks_range","COPY_TICKS_ALL"}
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 assert node.func.id not in {"getattr","eval","exec","__import__"}
 

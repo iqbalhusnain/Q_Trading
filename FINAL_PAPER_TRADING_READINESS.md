@@ -338,3 +338,10 @@ returned 10/28, with Windows Time unsynchronized. 28 private review items
 remain pending. No new completed-session dispute was established. Two
 forming-session warnings were confirmed and corrected upstream before
 publication. Continue only after [individual review](MT5_REVISION_MANAGEMENT_3F5.md).
+
+## 3F.5 remediation, December 31
+Engineering checks passed across 666 distinct tests. Operational readiness
+remains BLOCKED. The original 28 decisions remain pending. Live disposable
+checks returned 10/28 three times. Separate LAB playback reached 28/28 three
+times. Windows Time failed after standby. No real receipts, promotion,
+prospective account or activation. See MT5_OPERATIONAL_REMEDIATION_3F5.md.

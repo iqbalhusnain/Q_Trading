@@ -64,7 +64,7 @@ def require_fx(rows):
         r.pop("_rate", None)
 
 
-def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=None, audit=False):
+def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=None, audit=False, watch=None):
     names = api.symbols()
     rows = []
     for symbol, point in points.items():
@@ -85,6 +85,9 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
                 continue
             key = symbol + "|" + name
             observed = time.time() if now is None else now
+            if watch is not None:
+                watch.check(key,name,spec["point"],observed)
+                row["reconnect_check"]="CHECKED"
             try:
                 bars = (refresh(cache, api, key, name, spec["point"], observed, audit)
                         if sync else load(cache, key))
@@ -135,7 +138,10 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
         except ValueError as exc:
             row["status"] = str(exc) if str(exc) in {
                 "MISSING_SYMBOL","AMBIGUOUS_SYMBOL","INVALID_BAR","MISSING_SESSION",
-                "INSUFFICIENT_HISTORY","REVISED_BAR","PENDING_VALIDATION"} else "INVALID_BAR"
+                "INSUFFICIENT_HISTORY","REVISED_BAR","PENDING_VALIDATION",
+                "RECONNECT_CONFLICT","RECONNECT_INCOMPLETE"} else "INVALID_BAR"
+            if watch is not None:
+                row.update(reconnect_check=row["status"],revision_block=True)
         except ConnectionError:
             row["status"] = "TERMINAL_DISCONNECTED"
     if cache is not None:
