@@ -4,7 +4,7 @@ import numpy as np
 from ..strategy_c import StrategyCInstrument
 from ..indicators import efficiency_ratio_at, vol_at, zscore_at, cross_sign, PCTL_MIN, ER_WIN
 from .market_cache import date, gaps, load, refresh, last_check
-from .readiness import conversion, decision, session_check, CLOSED
+from .readiness import conversion, decision, feed_session_check
 from .mt5_adapter import compatible, mapping, weekend
 
 
@@ -64,7 +64,8 @@ def require_fx(rows):
         r.pop("_rate", None)
 
 
-def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=None, audit=False, watch=None):
+def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=None, audit=False, watch=None,
+            verified_feed=False):
     names = api.symbols()
     rows = []
     for symbol, point in points.items():
@@ -121,7 +122,7 @@ def inspect(api, points, lots, config, now, age, cache=None, sync=False, local=N
             if status=="READY" and tick["source_utc"]<opening:
                 row.update(status="STALE_QUOTE",quote_status="PRE_SESSION_QUOTE")
             row.update(opening_ts=opening, opening=str(date(opening)), _close=bars[max(bars)][3],
-                       session_check=session_check(bars,opening,observed,CLOSED),
+                       session_check=feed_session_check(bars,opening,observed,symbol,verified_feed),
                        revision=decision(cache,key,bars))
             row["approval_status"] = row["revision"]
             if row["revisions"]:

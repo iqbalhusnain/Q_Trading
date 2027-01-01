@@ -465,3 +465,28 @@ ledgers matched with zero discrepancy. A clean rerun of that entire module
 passed all four tests including 294 corruption cases. XML comparison
 confirmed coverage of every setup error. No single uninterrupted full-suite
 pass is claimed. No market history was promoted or account activated.
+
+### 3F.6 promotion checkpoint, January 1
+Private promotion-3f6 contains integrity-checked original.sqlite (pre-promotion
+console feed), prior, stage, receipt-copy and approved.sqlite snapshots with
+SHA-256 sidecars. No keys in the workspace. All 28 signatures and the group
+binding verified. Two matching completed D1 downloads. Three pre-publication
+production polls against the working copy returned 0 ready during the
+published closure. Rollback on an isolated clone restored the original
+logical dump. The approved snapshot has 58,744 rows through December 30
+only and no unresolved reconnect conflict. Preserve these files.
+Full suite output in TEMP/3f6-suite.xml. Focused final tests 214 passed.
+Before any retry verify whether the installed feed already has all
+28 receipt links. Never republish over a changed feed. No authorization
+for account creation or activation.
+
+### 3F.6 published and verified
+The operational feed was replaced atomically and verified on reopen and
+after a graceful installed console shutdown. Do not repeat promotion.
+All 28 receipts and 58,744 bars verified with zero reconnect conflicts.
+698 full suite passes plus focused final coverage (711 distinct tests),
+294 corruption cases and 52 browser checks. Three connected holiday
+samples were 0/28. Clock samples passed, failed, passed. Final recheck
+passed. Wait for genuine successor, valid quotes, FX and stable clock
+and require three eligible active-market observations. No account exists.
+See INITIALIZATION_PROMOTION_3F6.md and results/paper_trading_3f6.

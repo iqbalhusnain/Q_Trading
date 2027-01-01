@@ -345,3 +345,12 @@ remains BLOCKED. The original 28 decisions remain pending. Live disposable
 checks returned 10/28 three times. Separate LAB playback reached 28/28 three
 times. Windows Time failed after standby. No real receipts, promotion,
 prospective account or activation. See MT5_OPERATIONAL_REMEDIATION_3F5.md.
+
+## 3F.6 controlled promotion, 2027-01-01
+All 28 signed corrections verified and the working feed was atomically
+published. Last confirmed D1 is December 30. The next observed broker
+opening must confirm December 31. New Year's closure, stale quotes and
+unavailable FX preclude operational readiness. The calendar recognizes
+the published January 1 closure only after the relevant reopening and a
+successor, on the verified feed. See INITIALIZATION_PROMOTION_3F6.md.
+Do not start observation or repeat promotion.

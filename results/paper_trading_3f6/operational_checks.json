@@ -1,0 +1,41 @@
+{
+  "polls": [
+    {
+      "observed": "2027-01-01T04:22:15.186779+00:00",
+      "eligible": false,
+      "status": "CONNECTED",
+      "clock_ok": true,
+      "ready": 0,
+      "dashboard_ready": 0,
+      "release": true
+    },
+    {
+      "observed": "2027-01-01T04:23:46.163430+00:00",
+      "eligible": false,
+      "status": "CONNECTED",
+      "clock_ok": false,
+      "ready": 0,
+      "dashboard_ready": 0,
+      "release": true
+    },
+    {
+      "observed": "2027-01-01T04:25:19.002071+00:00",
+      "eligible": false,
+      "status": "CONNECTED",
+      "clock_ok": true,
+      "ready": 0,
+      "dashboard_ready": 0,
+      "release": true
+    }
+  ],
+  "verified_receipts": 28,
+  "volume_bound": 10,
+  "instruments": 28,
+  "distinct_reviewed": 21,
+  "active_release_verified": true,
+  "clock": true,
+  "latest_finalized": "2026-12-30",
+  "revisions": 0,
+  "reconnect_conflicts": 0,
+  "account_exists": false
+}

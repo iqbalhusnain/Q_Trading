@@ -240,7 +240,7 @@ def test_approval_lost_and_damaged_release(tmp_path,monkeypatch):
     import paper_app
     monkeypatch.setattr(paper_app,"ROOT",tmp_path)
     assert not paper_app.qualified()
-    result=tmp_path/"results/paper_trading_3f5_remediation/acceptance_summary.json"
+    result=tmp_path/"results/paper_trading_3f6/acceptance_summary.json"
     result.parent.mkdir(parents=True)
     result.write_text(json.dumps(dict(engineering="PASS",build="broken",tests=1,passed=1,browser_failed=0)))
     assert not paper_app.qualified()

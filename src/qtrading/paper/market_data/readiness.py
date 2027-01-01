@@ -1,6 +1,6 @@
 """Session witnesses, independent FX observations and explicit revision decisions."""
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -10,6 +10,20 @@ from .market_cache import date
 
 # EXNESS holiday trading hours, revised 2026-12-25. Only this audited D1 feed.
 CLOSED = {"2026-12-25"}
+
+
+def feed_session_check(bars, opening, observed, symbol, verified_feed):
+    """Scope the published Jan 1 closure to the receipt-bound initialization feed."""
+    closures = CLOSED
+    if verified_feed and opening:
+        # Exness holiday trading hours, 30 Dec 2026 to 4 Jan 2027 (UTC).
+        # A holiday never substitutes for a D1 successor or a current quote.
+        hour = 23 if symbol in {"XAUUSD", "XAGUSD"} else 22
+        reopen = datetime(2027, 1, 3, hour, 5, tzinfo=timezone.utc).timestamp()
+        if (observed >= reopen and "2027-01-03" <= str(date(opening)) <= "2027-01-08"
+                and any(str(date(t)) == "2026-12-31" for t in reversed(bars))):
+            closures = CLOSED | {"2027-01-01"}
+    return session_check(bars, opening, observed, closures)
 
 
 def session_check(bars, opening, now, closures=()):

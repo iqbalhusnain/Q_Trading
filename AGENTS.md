@@ -130,3 +130,12 @@ Keep the operator key, receipts and evidence private. Never issue real
 approvals in a test. See MT5_OPERATIONAL_REMEDIATION_3F5.md. Recheck the
 verbose Windows Time error after wake. Never erase feed conflicts or
 interpret simulated gate success as authorization.
+
+## 3F.6 controlled promotion
+The signed initialization feed has been installed. See
+INITIALIZATION_PROMOTION_3F6.md. Do not republish, replay approvals or
+discard private rollback evidence. The current installed release record is
+results/paper_trading_3f6/acceptance_summary.json. Closed-market diagnostic
+observations cannot authorize activation. Preserve the successor and
+clock gates. Independently confirm three fresh operational samples before
+any separately authorized start. No prospective account was created.

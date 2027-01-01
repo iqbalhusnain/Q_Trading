@@ -84,7 +84,8 @@ class Monitor:
                                     if isinstance(api,Adapter):
                                         watch=Watch(cache,api,time.time())
                                         bound=verify_links(cache,(watch.company,watch.server))
-                                        rows=inspect(api,POINTS,LOT_UNITS,{},None,300,cache,True,watch=watch)
+                                        rows=inspect(api,POINTS,LOT_UNITS,{},None,300,cache,True,watch=watch,
+                                                     verified_feed=bound)
                                         for row in rows:
                                             row["receipts_verified"]=bound
                                     else:
