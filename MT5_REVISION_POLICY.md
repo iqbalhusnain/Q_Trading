@@ -9,6 +9,36 @@ No prospective information set is rewritten by this workflow.
 
 ## Review and approval
 
+### 3F.5 grouped consent for the pinned initialization inventory
+
+`REVIEW_ALL_CORRECTIONS.cmd` is an optional alternative to the individual
+prompts in `REVIEW_PAPER_CORRECTIONS.cmd`. It covers only the 28 records
+bound to manifest
+`86cea973606145a29219caafc0bc0ba268688eeab6fb80808b5827400d074cf4`.
+It checks the same production evidence before review and again after the
+operator confirms. No record is preselected. Numbers follow the existing
+date and symbol order and stay fixed across restarts. Omitting or excluding
+an item leaves it unresolved.
+
+Instead of 28 separate phrases, one typed phrase contains the selected count
+and a short code from the displayed SHA-256. That full digest commits to
+the ordered selection, signed scope, initialization purpose, complete
+verified items, individual references and final reasons. Every receipt
+contains the full group digest under its own signature. The grouped reader
+reconstructs each digest from the signed members and rejects incomplete
+groups. Earlier individual receipts remain valid. New corrections, changes
+to evidence, and later sessions are outside the consent.
+
+The writer uses one SQLite immediate transaction. Already signed rows are
+skipped at selection. A duplicate discovered under the writer lock aborts
+the entire new selection. The book is checked before commit and reopened
+afterwards. If interrupted, reopen the launcher to determine the committed
+state. Preserve both the private receipt book and its key. Never reset the
+store to bypass a verification error. No selection promotes history or
+starts paper observation.
+
+### Existing individual review procedure
+
 1. Run scripts/mt5_candidate.py twice with distinct new paths and the installed
    terminal path. Keep each file private and use one broker per directory.
 2. Run scripts/mt5_revisions.py with original, candidate and repeat paths.

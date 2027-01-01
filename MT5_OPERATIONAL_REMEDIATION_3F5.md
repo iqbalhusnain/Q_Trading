@@ -2,6 +2,27 @@
 
 ## Operator review
 
+For **one confirmation for a selection**, double-click
+`REVIEW_ALL_CORRECTIONS.cmd`. The numbered table shows the changed fields
+and values. A regime change is flagged separately. Recommendations do not
+select rows.
+
+1. Enter the record numbers you want to review, for example
+   `1-10,12,15-28`. Use `1-28` only if you intend to review all pending
+   items. Press Enter with no selection to cancel.
+2. Enter numbers to exclude or defer, or press Enter for none. Signed items
+   stay signed. Deferred items stay pending on the next run.
+3. Review the proposed reasons. Enter the numbers whose reasons you want
+   to edit, or press Enter to keep them. References are generated for you.
+4. Read the complete selection, including GBPCHF's volume and minute
+   hashes if selected. Scroll up as needed. Type the exact final phrase
+   once, or press Enter to cancel the whole selection. Allow the second
+   evidence check and receipt verification to finish.
+5. Check the verified count and the unresolved list. To resume, reopen the
+   same launcher. Unconfirmed selections are never saved as consent.
+
+For **one confirmation per correction**, use the original launcher below.
+
 Double-click `REVIEW_PAPER_CORRECTIONS.cmd` in the repository. It checks
 the pinned 28 packages, verifies saved receipts and skips verified decisions.
 The order is CADJPY on December 28, the 17 December 29 prefixes, then

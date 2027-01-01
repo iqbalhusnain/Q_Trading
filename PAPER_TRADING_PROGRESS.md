@@ -447,3 +447,21 @@ Full regression passed 675 tests with two dependency warnings. At 21:14
 the clock gate passed again, last successful synchronization 20:57:09 PKT.
 The XAUUSD intraday volume difference persisted on a further retrieval.
 No promotion, real approval, prospective account or activation.
+
+### 3F.5 optional grouped consent
+REVIEW_ALL_CORRECTIONS.cmd starts empty. The original launcher remains
+available. Groups cover only selected pinned inventory members. Each
+individual receipt retains its full evidence and signed group digest.
+No promotion or activation. Actual launcher cancelled at empty selection
+after verifying all 28 packages. No real receipts created. Focused LAB and
+review tests passed 108/108 including atomic failure, restart, editing,
+selection and compact console display. On January 1 the pinned inventory
+check verified the existing individual CADJPY December 28 receipt, leaving
+27 pending. The new launcher issued no real receipts. An isolated test
+verified that selecting 1-28 preserves that earlier individual receipt.
+Full run spanning the overnight interruption had 692 passes and three
+fixture setup errors in test_paper_account_verifier. The two interrupted
+ledgers matched with zero discrepancy. A clean rerun of that entire module
+passed all four tests including 294 corruption cases. XML comparison
+confirmed coverage of every setup error. No single uninterrupted full-suite
+pass is claimed. No market history was promoted or account activated.
